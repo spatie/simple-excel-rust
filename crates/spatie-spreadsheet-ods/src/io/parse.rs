@@ -4,18 +4,16 @@
 //! For many cases this omits the transformation to a &str
 
 use crate::OdsError;
-use crate::error::AsStatic;
+use crate::error::{AsStatic, Code, ParseError as TokenizerError};
 use crate::sheet::Visibility;
 use crate::xlink::{XLinkActuate, XLinkShow, XLinkType};
 use chrono::Duration;
 use chrono::NaiveDateTime;
-use kparse::prelude::*;
-use kparse::{TokenizerError, TokenizerResult};
-use nom::AsChar;
 use nom::character::complete::digit1;
 use nom::combinator::{all_consuming, eof, opt};
 use nom::number::complete::double;
-use nom::sequence::{pair, preceded, terminated, tuple};
+use nom::sequence::{pair, preceded, terminated};
+use nom::{AsChar, Parser};
 use std::fmt::{Display, Formatter};
 use std::str::{from_utf8, from_utf8_unchecked};
 
@@ -61,7 +59,8 @@ impl Code for RCode {
 
 pub(crate) type KSpan<'s> = &'s [u8];
 pub(crate) type KTokenResult<'s, O> = Result<O, nom::Err<TokenizerError<RCode, KSpan<'s>>>>;
-pub(crate) type KTokenizerResult<'s, O> = TokenizerResult<RCode, KSpan<'s>, O>;
+pub(crate) type KTokenizerResult<'s, O> =
+    nom::IResult<KSpan<'s>, O, TokenizerError<RCode, KSpan<'s>>>;
 pub(crate) type KTokenizerError<'s> = TokenizerError<RCode, KSpan<'s>>;
 
 /// Parse as Visibility.
@@ -249,7 +248,7 @@ fn token_i64(input: KSpan<'_>) -> KTokenResult<'_, i64> {
 
 #[inline(always)]
 fn token_float(input: KSpan<'_>) -> KTokenResult<'_, f64> {
-    let (_, result) = all_consuming(double)(input)?;
+    let (_, result) = all_consuming(double).parse(input)?;
     Ok(result)
 }
 
@@ -289,26 +288,27 @@ fn token_nano(input: KSpan<'_>) -> KTokenizerResult<'_, i64> {
 #[inline(always)]
 fn token_datetime(input: KSpan<'_>) -> KTokenResult<'_, NaiveDateTime> {
     let (_, (minus, year, _, month, _, day, time, _)) = terminated(
-        tuple((
+        (
             opt(byte(b'-')),
             token_datepart,
             byte(b'-'),
             token_datepart,
             byte(b'-'),
             token_datepart,
-            opt(tuple((
+            opt((
                 byte(b'T'),
                 token_datepart,
                 byte(b':'),
                 token_datepart,
                 byte(b':'),
                 token_datepart,
-                opt(tuple((byte(b'.'), token_nano))),
-            ))),
+                opt((byte(b'.'), token_nano)),
+            )),
             opt(byte(b'Z')),
-        )),
+        ),
         eof,
-    )(input)?;
+    )
+    .parse(input)?;
 
     let sign = match minus {
         Some(_) => -1,
@@ -342,13 +342,13 @@ fn token_datetime(input: KSpan<'_>) -> KTokenResult<'_, NaiveDateTime> {
 
 #[inline(always)]
 fn token_duration(input: KSpan<'_>) -> KTokenResult<'_, Duration> {
-    let (_, (_, day, time)) = all_consuming(tuple((
+    let (_, (_, day, time)) = all_consuming((
         byte(b'P'),
         // these do not occur?
         //opt(terminated(token_datepart, byte(b'Y'))),
         //opt(terminated(token_datepart, byte(b'M'))),
         opt(terminated(token_datepart, byte(b'D'))),
-        opt(tuple((
+        opt((
             byte(b'T'),
             opt(terminated(token_datepart, byte(b'H'))),
             opt(terminated(token_datepart, byte(b'M'))),
@@ -356,8 +356,9 @@ fn token_duration(input: KSpan<'_>) -> KTokenResult<'_, Duration> {
                 pair(token_datepart, opt(preceded(byte(b'.'), token_nano))),
                 byte(b'S'),
             )),
-        ))),
-    )))(input)?;
+        )),
+    ))
+    .parse(input)?;
 
     let mut result = Duration::try_seconds(0).ok_or(nom::Err::Error(KTokenizerError::new(
         RCode::Duration,

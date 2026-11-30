@@ -8,9 +8,9 @@ use std::path::Path;
 use std::str::from_utf8;
 
 use chrono::{Duration, NaiveDateTime};
+use quick_xml::XmlVersion;
 use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesRef, BytesStart, Event};
-use quick_xml::{Decoder, Reader, XmlVersion};
 use zip::ZipArchive;
 
 use crate::attrmap2::AttrMap2;
@@ -189,8 +189,6 @@ pub fn read_fods<P: AsRef<Path>>(path: P) -> Result<WorkBook, OdsError> {
 struct OdsContext {
     book: WorkBook,
 
-    decoder: Decoder,
-
     #[allow(dead_code)]
     content_only: bool,
     use_repeat_for_cells: bool,
@@ -206,7 +204,6 @@ impl OdsContext {
     fn new(options: &OdsOptions) -> Self {
         Self {
             book: Default::default(),
-            decoder: Reader::from_reader(Vec::<u8>::new().as_slice()).decoder(),
             content_only: options.content_only,
             use_repeat_for_cells: options.use_repeat_for_cells,
             ignore_empty_cells: options.ignore_empty_cells,
@@ -269,37 +266,43 @@ fn read_fods_impl(read: &mut dyn BufRead, options: &OdsOptions) -> Result<WorkBo
         }
 
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:document" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:document" => {
                 let (version, xmlns) = read_namespaces_and_version(&mut ctx, xml_tag)?;
                 ctx.book.xmlns.insert("fods.xml".to_string(), xmlns);
                 if let Some(version) = version {
                     ctx.book.set_version(version);
                 }
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:document" => {}
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:document" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:meta" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:meta" => {
                 read_office_meta(&mut ctx, &mut xml)?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:settings" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:settings" => {
                 read_office_settings(&mut ctx, &mut xml)?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:scripts" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:scripts" => {
                 read_scripts(&mut ctx, &mut xml)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:font-face-decls" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:font-face-decls" =>
+            {
                 read_office_font_face_decls(&mut ctx, &mut xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:styles" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:styles" => {
                 read_office_styles(&mut ctx, &mut xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:automatic-styles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:automatic-styles" =>
+            {
                 read_office_automatic_styles(&mut ctx, &mut xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:master-styles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:master-styles" =>
+            {
                 read_office_master_styles(&mut ctx, &mut xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:body" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:body" => {
                 read_office_body(&mut ctx, &mut xml)?;
             }
 
@@ -337,7 +340,7 @@ fn read_fods_impl_content_only(
         }
 
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:body" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:body" => {
                 read_office_body(&mut ctx, &mut xml)?;
             }
             Event::Eof => {
@@ -455,31 +458,27 @@ fn read_ods_manifest(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result
         match &evt {
             Event::Decl(_) => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"manifest:manifest" => {}
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"manifest:manifest" => {}
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"manifest:manifest" => {
+            }
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"manifest:manifest" => {}
 
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"manifest:file-entry" => {
+            Event::Empty(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"manifest:file-entry" =>
+            {
                 let mut manifest = Manifest::default();
 
                 for attr in xml_tag.attributes().with_checks(false) {
                     let attr = attr?;
 
-                    if attr.key.as_ref() == b"manifest:full-path" {
-                        manifest.full_path = attr
-                            .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                            .to_string();
-                    } else if attr.key.as_ref() == b"manifest:version" {
-                        manifest.version = Some(
-                            attr.decoded_and_normalized_value(
-                                XmlVersion::Implicit1_0,
-                                ctx.decoder,
-                            )?
-                            .to_string(),
-                        );
-                    } else if attr.key.as_ref() == b"manifest:media-type" {
-                        manifest.media_type = attr
-                            .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                            .to_string();
+                    if attr.key.as_ref().as_bytes() == b"manifest:full-path" {
+                        manifest.full_path =
+                            attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
+                    } else if attr.key.as_ref().as_bytes() == b"manifest:version" {
+                        manifest.version =
+                            Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
+                    } else if attr.key.as_ref().as_bytes() == b"manifest:media-type" {
+                        manifest.media_type =
+                            attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
                     }
                 }
 
@@ -742,32 +741,41 @@ fn read_ods_content(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
         match &evt {
             Event::Decl(_) => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:document-content" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-content" =>
+            {
                 let (version, xmlns) = read_namespaces_and_version(ctx, xml_tag)?;
                 if let Some(version) = version {
                     ctx.book.set_version(version);
                 }
                 ctx.book.xmlns.insert("content.xml".to_string(), xmlns);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:document-content" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-content" => {}
 
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"office:scripts" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:scripts" => {
+            Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:scripts" => {}
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:scripts" => {
                 read_scripts(ctx, xml)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:font-face-decls" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:font-face-decls" =>
+            {
                 read_office_font_face_decls(ctx, xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:styles" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:styles" => {
                 read_office_styles(ctx, xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:automatic-styles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:automatic-styles" =>
+            {
                 read_office_automatic_styles(ctx, xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:master-styles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:master-styles" =>
+            {
                 read_office_master_styles(ctx, xml, StyleOrigin::Content)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:body" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:body" => {
                 read_office_body(ctx, xml)?;
             }
 
@@ -796,64 +804,69 @@ fn read_office_body(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
             println!("read_office_body {:?}", evt);
         }
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:body" => {}
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:body" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:body" => {}
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:body" => {
                 break;
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:spreadsheet" => {}
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:spreadsheet" => {}
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:spreadsheet" => {}
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:spreadsheet" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:content-validations" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:content-validations" =>
+            {
                 read_validations(ctx, xml)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"table:table" => {
                 read_table(ctx, xml, xml_tag)?
             }
 
             // from the prelude
             Event::Empty(xml_tag) | Event::Start(xml_tag)
-                if xml_tag.name().as_ref() == b"table:calculation-settings"
-                    || xml_tag.name().as_ref() == b"table:label-ranges"
-                    || xml_tag.name().as_ref() == b"table:tracked-changes"
-                    || xml_tag.name().as_ref() == b"text:alphabetical-index-auto-mark-file"
-                    || xml_tag.name().as_ref() == b"text:dde-connection-decls"
-                    || xml_tag.name().as_ref() == b"text:sequence-decls"
-                    || xml_tag.name().as_ref() == b"text:user-field-decls"
-                    || xml_tag.name().as_ref() == b"text:variable-decls" =>
+                if xml_tag.name().as_ref().as_bytes() == b"table:calculation-settings"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:label-ranges"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:tracked-changes"
+                    || xml_tag.name().as_ref().as_bytes()
+                        == b"text:alphabetical-index-auto-mark-file"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:dde-connection-decls"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:sequence-decls"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:user-field-decls"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:variable-decls" =>
             {
                 let v = read_xml(ctx, xml, xml_tag, empty_tag)?;
                 ctx.book.extra.push(v);
             }
             // from the epilogue
             Event::Empty(xml_tag) | Event::Start(xml_tag)
-                if xml_tag.name().as_ref() == b"table:consolidation"
-                    || xml_tag.name().as_ref() == b"table:data-pilot-tables"
-                    || xml_tag.name().as_ref() == b"table:database-ranges"
-                    || xml_tag.name().as_ref() == b"table:dde-links"
-                    || xml_tag.name().as_ref() == b"table:named-expressions"
-                    || xml_tag.name().as_ref() == b"calcext:conditional-formats" =>
+                if xml_tag.name().as_ref().as_bytes() == b"table:consolidation"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:data-pilot-tables"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:database-ranges"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:dde-links"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:named-expressions"
+                    || xml_tag.name().as_ref().as_bytes() == b"calcext:conditional-formats" =>
             {
                 let v = read_xml(ctx, xml, xml_tag, empty_tag)?;
                 ctx.book.extra.push(v);
             }
             // from the prelude
             Event::End(xml_tag)
-                if xml_tag.name().as_ref() == b"table:calculation-settings"
-                    || xml_tag.name().as_ref() == b"table:label-ranges"
-                    || xml_tag.name().as_ref() == b"table:tracked-changes"
-                    || xml_tag.name().as_ref() == b"text:alphabetical-index-auto-mark-file"
-                    || xml_tag.name().as_ref() == b"text:dde-connection-decls"
-                    || xml_tag.name().as_ref() == b"text:sequence-decls"
-                    || xml_tag.name().as_ref() == b"text:user-field-decls"
-                    || xml_tag.name().as_ref() == b"text:variable-decls" => {}
+                if xml_tag.name().as_ref().as_bytes() == b"table:calculation-settings"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:label-ranges"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:tracked-changes"
+                    || xml_tag.name().as_ref().as_bytes()
+                        == b"text:alphabetical-index-auto-mark-file"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:dde-connection-decls"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:sequence-decls"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:user-field-decls"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:variable-decls" => {}
             // from the epilogue
             Event::End(xml_tag)
-                if xml_tag.name().as_ref() == b"table:consolidation"
-                    || xml_tag.name().as_ref() == b"table:data-pilot-tables"
-                    || xml_tag.name().as_ref() == b"table:database-ranges"
-                    || xml_tag.name().as_ref() == b"table:dde-links"
-                    || xml_tag.name().as_ref() == b"table:named-expressions" => {}
+                if xml_tag.name().as_ref().as_bytes() == b"table:consolidation"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:data-pilot-tables"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:database-ranges"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:dde-links"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:named-expressions" => {}
 
             Event::Eof => {
                 break;
@@ -871,7 +884,7 @@ fn read_office_body(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
 }
 
 fn read_namespaces_and_version(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     super_tag: &BytesStart<'_>,
 ) -> Result<(Option<String>, NamespaceMap), OdsError> {
     let mut version = None;
@@ -879,39 +892,28 @@ fn read_namespaces_and_version(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"office:version" => {
-                version = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"office:version" => {
+                version = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
-            attr if attr.key.as_ref().starts_with(b"xmlns:") => {
-                let k = from_utf8(attr.key.as_ref())?.to_string();
-                let v = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+            attr if attr.key.as_ref().as_bytes().starts_with(b"xmlns:") => {
+                let k = from_utf8(attr.key.as_ref().as_bytes())?.to_string();
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
                 xmlns.insert(k, v);
             }
-            attr if attr.key.as_ref() == b"office:mimetype" => {
-                if attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
+            attr if attr.key.as_ref().as_bytes() == b"office:mimetype" => {
+                if attr.normalized_value(XmlVersion::Implicit1_0)?
                     != "application/vnd.oasis.opendocument.spreadsheet"
                 {
                     return Err(OdsError::Parse(
                         "invalid content-type",
-                        Some(
-                            attr.decoded_and_normalized_value(
-                                XmlVersion::Implicit1_0,
-                                ctx.decoder,
-                            )?
-                            .to_string(),
-                        ),
+                        Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string()),
                     ));
                 }
             }
             attr => {
                 unused_attr(
                     "read_namespaces_and_version",
-                    super_tag.name().as_ref(),
+                    super_tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -952,60 +954,68 @@ fn read_table(
             println!(" read_table {:?}", evt);
         }
         match &evt {
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"table:table" => {
                 break;
             }
 
             // Prelude
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"table:title"
-                    || xml_tag.name().as_ref() == b"table:desc"
-                    || xml_tag.name().as_ref() == b"table:table-source"
-                    || xml_tag.name().as_ref() == b"office:dde-source"
-                    || xml_tag.name().as_ref() == b"table:scenario"
-                    || xml_tag.name().as_ref() == b"office:forms"
-                    || xml_tag.name().as_ref() == b"table:shapes" =>
+                if xml_tag.name().as_ref().as_bytes() == b"table:title"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:desc"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:table-source"
+                    || xml_tag.name().as_ref().as_bytes() == b"office:dde-source"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:scenario"
+                    || xml_tag.name().as_ref().as_bytes() == b"office:forms"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:shapes" =>
             {
                 sheet.extra.push(read_xml(ctx, xml, xml_tag, empty_tag)?);
             }
             Event::End(xml_tag)
-                if xml_tag.name().as_ref() == b"table:title"
-                    || xml_tag.name().as_ref() == b"table:desc"
-                    || xml_tag.name().as_ref() == b"table:table-source"
-                    || xml_tag.name().as_ref() == b"office:dde-source"
-                    || xml_tag.name().as_ref() == b"table:scenario"
-                    || xml_tag.name().as_ref() == b"office:forms"
-                    || xml_tag.name().as_ref() == b"table:shapes" => {}
+                if xml_tag.name().as_ref().as_bytes() == b"table:title"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:desc"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:table-source"
+                    || xml_tag.name().as_ref().as_bytes() == b"office:dde-source"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:scenario"
+                    || xml_tag.name().as_ref().as_bytes() == b"office:forms"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:shapes" => {}
 
             // Epilogue
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"table:named-expressions"
-                    || xml_tag.name().as_ref() == b"calcext:conditional-formats" =>
+                if xml_tag.name().as_ref().as_bytes() == b"table:named-expressions"
+                    || xml_tag.name().as_ref().as_bytes() == b"calcext:conditional-formats" =>
             {
                 sheet.extra.push(read_xml(ctx, xml, xml_tag, empty_tag)?);
             }
             Event::End(xml_tag)
-                if xml_tag.name().as_ref() == b"table:named-expressions"
-                    || xml_tag.name().as_ref() == b"calcext:conditional-formats" => {}
+                if xml_tag.name().as_ref().as_bytes() == b"table:named-expressions"
+                    || xml_tag.name().as_ref().as_bytes() == b"calcext:conditional-formats" => {}
 
             //
             // table columns
             //
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table-column-group" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-column-group" =>
+            {
                 let v = read_table_column_group_attr(col, xml_tag)?;
                 col_group.push(v);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table-column-group" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-column-group" =>
+            {
                 if let Some(mut v) = col_group.pop() {
                     v.set_to(col - 1);
                     sheet.group_cols.push(v);
                 }
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table-header-columns" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-header-columns" =>
+            {
                 col_range_from = col;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table-header-columns" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-header-columns" =>
+            {
                 if let Some(header_cols) = &mut sheet.header_cols {
                     header_cols.to = col - 1;
                 } else {
@@ -1016,10 +1026,14 @@ fn read_table(
                 }
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table-columns" => {}
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table-columns" => {}
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-columns" => {}
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"table:table-columns" => {
+            }
 
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"table:table-column" => {
+            Event::Empty(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-column" =>
+            {
                 let col_repeat = read_table_col_attr(ctx, &mut sheet, xml_tag, col)?;
                 col += col_repeat;
             }
@@ -1027,11 +1041,15 @@ fn read_table(
             //
             // table rows
             //
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table-row-group" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-row-group" =>
+            {
                 let v = read_table_row_group_attr(row, xml_tag)?;
                 row_group.push(v);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table-row-group" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-row-group" =>
+            {
                 if let Some(mut v) = row_group.pop() {
                     v.set_to(row - 1);
                     sheet.group_rows.push(v);
@@ -1040,10 +1058,14 @@ fn read_table(
                 }
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table-header-rows" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-header-rows" =>
+            {
                 row_range_from = row;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table-header-rows" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-header-rows" =>
+            {
                 if let Some(header_rows) = &mut sheet.header_rows {
                     header_rows.to = row - 1;
                 } else {
@@ -1054,17 +1076,17 @@ fn read_table(
                 }
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table-rows" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"table:table-rows" => {
                 // noop
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table-rows" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"table:table-rows" => {
                 // noop
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:table-row" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"table:table-row" => {
                 col = 0;
                 row_repeat = read_table_row_attr(ctx, &mut sheet, row, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:table-row" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"table:table-row" => {
                 if col_data {
                     // row-repeat is ignored unless there is any cell-data in that row.
                     sheet.set_row_repeat(row, row_repeat);
@@ -1078,8 +1100,8 @@ fn read_table(
             // table cells
             //
             Event::Empty(xml_tag) | Event::Start(xml_tag)
-                if xml_tag.name().as_ref() == b"table:table-cell"
-                    || xml_tag.name().as_ref() == b"table:covered-table-cell" =>
+                if xml_tag.name().as_ref().as_bytes() == b"table:table-cell"
+                    || xml_tag.name().as_ref().as_bytes() == b"table:covered-table-cell" =>
             {
                 let (cell_repeat, have_data) =
                     read_table_cell(ctx, xml, &mut sheet, row, col, xml_tag, empty_tag)?;
@@ -1105,34 +1127,35 @@ fn read_table(
 
 // Reads the table attributes.
 fn read_table_attr(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     sheet: &mut Sheet,
     super_tag: &BytesStart<'_>,
 ) -> Result<(), OdsError> {
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:name" => {
-                sheet.set_name(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?,
-                );
+            attr if attr.key.as_ref().as_bytes() == b"table:name" => {
+                sheet.set_name(attr.normalized_value(XmlVersion::Implicit1_0)?);
             }
-            attr if attr.key.as_ref() == b"table:style-name" => {
-                let name =
-                    &attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:style-name" => {
+                let name = &attr.normalized_value(XmlVersion::Implicit1_0)?;
                 sheet.style = Some(TableStyleRef::from(name.as_ref()));
             }
-            attr if attr.key.as_ref() == b"table:print" => {
-                sheet.set_print(parse_bool(&attr.value)?);
+            attr if attr.key.as_ref().as_bytes() == b"table:print" => {
+                sheet.set_print(parse_bool(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"table:display" => {
-                sheet.set_display(parse_bool(&attr.value)?);
+            attr if attr.key.as_ref().as_bytes() == b"table:display" => {
+                sheet.set_display(parse_bool(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"table:print-ranges" => {
-                let v = attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:print-ranges" => {
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 sheet.print_ranges = parse_cellranges(v.as_ref())?;
             }
             attr => {
-                unused_attr("read_table_attr", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_table_attr",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -1142,7 +1165,7 @@ fn read_table_attr(
 
 // Reads table-row attributes. Returns the repeat-count.
 fn read_table_row_attr(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     sheet: &mut Sheet,
     row: u32,
     super_tag: &BytesStart<'_>,
@@ -1153,27 +1176,29 @@ fn read_table_row_attr(
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
             // table:default-cell-style-name 19.615, table:visibility 19.749 and xml:id 19.914.
-            attr if attr.key.as_ref() == b"table:number-rows-repeated" => {
-                row_repeat = parse_u32(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:number-rows-repeated" => {
+                row_repeat = parse_u32(attr.value.as_bytes())?;
             }
-            attr if attr.key.as_ref() == b"table:style-name" => {
-                let name =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:style-name" => {
+                let name = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 row_header.get_or_insert_with(RowHeader::default).style =
                     Some(RowStyleRef::from(name.as_ref()));
             }
-            attr if attr.key.as_ref() == b"table:default-cell-style-name" => {
-                let name =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:default-cell-style-name" => {
+                let name = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 row_header.get_or_insert_with(RowHeader::default).cellstyle =
                     Some(CellStyleRef::from(name.as_ref()));
             }
-            attr if attr.key.as_ref() == b"table:visibility" => {
-                let visible = parse_visibility(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:visibility" => {
+                let visible = parse_visibility(attr.value.as_bytes())?;
                 row_header.get_or_insert_with(RowHeader::default).visible = visible;
             }
             attr => {
-                unused_attr("read_table_row_attr", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_table_row_attr",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -1195,13 +1220,13 @@ fn read_table_column_group_attr(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:display" => {
-                display = parse_bool(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:display" => {
+                display = parse_bool(attr.value.as_bytes())?;
             }
             attr => {
                 unused_attr(
                     "read_table_column_group_attr",
-                    super_tag.name().as_ref(),
+                    super_tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -1221,13 +1246,13 @@ fn read_table_row_group_attr(row: u32, super_tag: &BytesStart<'_>) -> Result<Gro
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:display" => {
-                display = parse_bool(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:display" => {
+                display = parse_bool(attr.value.as_bytes())?;
             }
             attr => {
                 unused_attr(
                     "read_table_row_group_attr",
-                    super_tag.name().as_ref(),
+                    super_tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -1243,7 +1268,7 @@ fn read_table_row_group_attr(row: u32, super_tag: &BytesStart<'_>) -> Result<Gro
 
 // Reads the table-column attributes. Creates as many copies as indicated.
 fn read_table_col_attr(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     sheet: &mut Sheet,
     super_tag: &BytesStart<'_>,
     table_col: u32,
@@ -1253,27 +1278,29 @@ fn read_table_col_attr(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:number-columns-repeated" => {
-                col_repeat = parse_u32(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:number-columns-repeated" => {
+                col_repeat = parse_u32(attr.value.as_bytes())?;
             }
-            attr if attr.key.as_ref() == b"table:style-name" => {
-                let name =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:style-name" => {
+                let name = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 col_header.get_or_insert_with(ColHeader::default).style =
                     Some(ColStyleRef::from(name.as_ref()));
             }
-            attr if attr.key.as_ref() == b"table:default-cell-style-name" => {
-                let name =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:default-cell-style-name" => {
+                let name = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 col_header.get_or_insert_with(ColHeader::default).cellstyle =
                     Some(CellStyleRef::from(name.as_ref()));
             }
-            attr if attr.key.as_ref() == b"table:visibility" => {
-                let visible = parse_visibility(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:visibility" => {
+                let visible = parse_visibility(attr.value.as_bytes())?;
                 col_header.get_or_insert_with(ColHeader::default).visible = visible;
             }
             attr => {
-                unused_attr("read_table_col_attr", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_table_col_attr",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -1340,11 +1367,11 @@ fn read_table_cell(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:number-columns-repeated" => {
-                repeat = parse_u32(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:number-columns-repeated" => {
+                repeat = parse_u32(attr.value.as_bytes())?;
             }
-            attr if attr.key.as_ref() == b"table:number-rows-spanned" => {
-                let row_span = parse_u32(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:number-rows-spanned" => {
+                let row_span = parse_u32(attr.value.as_bytes())?;
                 if row_span > 1 {
                     cell.get_or_insert_with(CellData::default)
                         .extra_mut()
@@ -1352,8 +1379,8 @@ fn read_table_cell(
                         .row_span = row_span;
                 }
             }
-            attr if attr.key.as_ref() == b"table:number-columns-spanned" => {
-                let col_span = parse_u32(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:number-columns-spanned" => {
+                let col_span = parse_u32(attr.value.as_bytes())?;
                 if col_span > 1 {
                     cell.get_or_insert_with(CellData::default)
                         .extra_mut()
@@ -1361,8 +1388,8 @@ fn read_table_cell(
                         .col_span = col_span;
                 }
             }
-            attr if attr.key.as_ref() == b"table:number-matrix-rows-spanned" => {
-                let row_span = parse_u32(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:number-matrix-rows-spanned" => {
+                let row_span = parse_u32(attr.value.as_bytes())?;
                 if row_span > 1 {
                     cell.get_or_insert_with(CellData::default)
                         .extra_mut()
@@ -1370,8 +1397,8 @@ fn read_table_cell(
                         .row_span = row_span;
                 }
             }
-            attr if attr.key.as_ref() == b"table:number-matrix-columns-spanned" => {
-                let col_span = parse_u32(&attr.value)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:number-matrix-columns-spanned" => {
+                let col_span = parse_u32(attr.value.as_bytes())?;
                 if col_span > 1 {
                     cell.get_or_insert_with(CellData::default)
                         .extra_mut()
@@ -1379,19 +1406,18 @@ fn read_table_cell(
                         .col_span = col_span;
                 }
             }
-            attr if attr.key.as_ref() == b"table:content-validation-name" => {
-                let name =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:content-validation-name" => {
+                let name = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 cell.get_or_insert_with(CellData::default)
                     .extra_mut()
                     .validation_name = Some(ValidationRef::from(name.as_ref()));
             }
-            attr if attr.key.as_ref() == b"calcext:value-type" => {
+            attr if attr.key.as_ref().as_bytes() == b"calcext:value-type" => {
                 // not used. office:value-type seems to be good enough.
             }
-            attr if attr.key.as_ref() == b"office:value-type" => {
+            attr if attr.key.as_ref().as_bytes() == b"office:value-type" => {
                 cell.get_or_insert_with(CellData::default);
-                tc.val_type = match attr.value.as_ref() {
+                tc.val_type = match attr.value.as_ref().as_bytes() {
                     b"string" => ValueType::Text,
                     b"float" => ValueType::Number,
                     b"percentage" => ValueType::Percentage,
@@ -1407,47 +1433,45 @@ fn read_table_cell(
                     }
                 }
             }
-            attr if attr.key.as_ref() == b"office:date-value" => {
+            attr if attr.key.as_ref().as_bytes() == b"office:date-value" => {
                 cell.get_or_insert_with(CellData::default);
-                tc.val_datetime = Some(parse_datetime(&attr.value)?);
+                tc.val_datetime = Some(parse_datetime(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"office:time-value" => {
+            attr if attr.key.as_ref().as_bytes() == b"office:time-value" => {
                 cell.get_or_insert_with(CellData::default);
-                tc.val_duration = Some(parse_duration(&attr.value)?);
+                tc.val_duration = Some(parse_duration(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"office:value" => {
+            attr if attr.key.as_ref().as_bytes() == b"office:value" => {
                 cell.get_or_insert_with(CellData::default);
-                tc.val_float = Some(parse_f64(&attr.value)?);
+                tc.val_float = Some(parse_f64(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"office:boolean-value" => {
+            attr if attr.key.as_ref().as_bytes() == b"office:boolean-value" => {
                 cell.get_or_insert_with(CellData::default);
-                tc.val_bool = Some(parse_bool(&attr.value)?);
+                tc.val_bool = Some(parse_bool(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"office:string-value" => {
+            attr if attr.key.as_ref().as_bytes() == b"office:string-value" => {
                 cell.get_or_insert_with(CellData::default);
-                tc.val_string = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+                tc.val_string = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
-            attr if attr.key.as_ref() == b"office:currency" => {
+            attr if attr.key.as_ref().as_bytes() == b"office:currency" => {
                 cell.get_or_insert_with(CellData::default);
-                tc.val_currency = Some(parse_currency(&attr.value)?);
+                tc.val_currency = Some(parse_currency(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"table:formula" => {
-                cell.get_or_insert_with(CellData::default).formula = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"table:formula" => {
+                cell.get_or_insert_with(CellData::default).formula =
+                    Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
-            attr if attr.key.as_ref() == b"table:style-name" => {
-                let name =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:style-name" => {
+                let name = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 cell.get_or_insert_with(CellData::default).style =
                     Some(CellStyleRef::from(name.as_ref()));
             }
             attr => {
-                unused_attr("read_table_cell2", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_table_cell2",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -1460,21 +1484,23 @@ fn read_table_cell(
                 println!(" read_table_cell {:?}", evt);
             }
             match &evt {
-                Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"text:p" => {
+                Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"text:p" => {
                     tc.content = append_text(TextContent::Text(String::new()), tc.content);
                 }
-                Event::Start(xml_tag) if xml_tag.name().as_ref() == b"text:p" => {
+                Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"text:p" => {
                     let new_txt = read_text_or_tag(ctx, xml, xml_tag, false)?;
                     tc.content = append_text(new_txt, tc.content);
                 }
 
-                Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:annotation" => {
+                Event::Start(xml_tag)
+                    if xml_tag.name().as_ref().as_bytes() == b"office:annotation" =>
+                {
                     let annotation = read_annotation(ctx, xml, xml_tag)?;
                     cell.get_or_insert_with(CellData::default)
                         .extra_mut()
                         .annotation = Some(annotation);
                 }
-                Event::Start(xml_tag) if xml_tag.name().as_ref() == b"draw:frame" => {
+                Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"draw:frame" => {
                     let draw_frame = read_draw_frame(ctx, xml, xml_tag)?;
                     cell.get_or_insert_with(CellData::default)
                         .extra_mut()
@@ -1685,19 +1711,15 @@ fn read_annotation(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"office:display" => {
-                annotation.set_display(parse_bool(&attr.value)?);
+            attr if attr.key.as_ref().as_bytes() == b"office:display" => {
+                annotation.set_display(parse_bool(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"office:name" => {
-                annotation.set_name(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?,
-                );
+            attr if attr.key.as_ref().as_bytes() == b"office:name" => {
+                annotation.set_name(attr.normalized_value(XmlVersion::Implicit1_0)?);
             }
             attr => {
-                let k = from_utf8(attr.key.as_ref())?;
-                let v = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+                let k = from_utf8(attr.key.as_ref().as_bytes())?;
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
                 annotation.attrmap_mut().push_attr(k, v);
             }
         }
@@ -1711,23 +1733,23 @@ fn read_annotation(
             println!("read_annotation {:?}", evt);
         }
         match &evt {
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:annotation" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:annotation" => {
                 break;
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"dc:creator" =>
+                if xml_tag.name().as_ref().as_bytes() == b"dc:creator" =>
             {
                 annotation.set_creator(read_text(ctx, xml, xml_tag, empty_tag, parse_string)?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"dc:date" =>
+                if xml_tag.name().as_ref().as_bytes() == b"dc:date" =>
             {
                 annotation.set_date(read_text(ctx, xml, xml_tag, empty_tag, parse_datetime)?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"text:list"
-                    || xml_tag.name().as_ref() == b"text:p" =>
+                if xml_tag.name().as_ref().as_bytes() == b"text:list"
+                    || xml_tag.name().as_ref().as_bytes() == b"text:p" =>
             {
                 annotation.push_text(read_xml(ctx, xml, xml_tag, empty_tag)?);
             }
@@ -1764,24 +1786,24 @@ fn read_draw_frame(
             println!("read_draw_frame {:?}", evt);
         }
         match &evt {
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"draw:frame" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"draw:frame" => {
                 break;
             }
             Event::Empty(xml_tag) | Event::Start(xml_tag)
-                if xml_tag.name().as_ref() == b"draw:image" =>
+                if xml_tag.name().as_ref().as_bytes() == b"draw:image" =>
             {
                 draw_frame.push_content(DrawFrameContent::Image(read_image(
                     ctx, xml, xml_tag, empty_tag,
                 )?));
             }
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"svg:desc" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"svg:desc" => {
+            Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"svg:desc" => {}
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"svg:desc" => {
                 if let Some(v) = read_text(ctx, xml, xml_tag, empty_tag, parse_string)? {
                     draw_frame.set_desc(v);
                 }
             }
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"svg:title" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"svg:title" => {
+            Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"svg:title" => {}
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"svg:title" => {
                 if let Some(v) = read_text(ctx, xml, xml_tag, empty_tag, parse_string)? {
                     draw_frame.set_title(v);
                 }
@@ -1820,18 +1842,20 @@ fn read_image(
                 println!("read_image {:?}", evt);
             }
             match &evt {
-                Event::End(xml_tag) if xml_tag.name().as_ref() == b"draw:image" => {
+                Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"draw:image" => {
                     break;
                 }
 
-                Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:binary-data" => {
+                Event::Start(xml_tag)
+                    if xml_tag.name().as_ref().as_bytes() == b"office:binary-data" =>
+                {
                     if let Some(v) = read_text(ctx, xml, xml_tag, empty_tag, parse_string)? {
                         draw_image.set_binary_base64(v);
                     }
                 }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"text:list"
-                        || xml_tag.name().as_ref() == b"text:p" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"text:list"
+                        || xml_tag.name().as_ref().as_bytes() == b"text:p" =>
                 {
                     draw_image.push_text(read_xml(ctx, xml, xml_tag, empty_tag)?);
                 }
@@ -1860,27 +1884,30 @@ fn read_scripts(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<(), 
             println!("read_scripts {:?}", evt);
         }
         match &evt {
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:scripts" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:scripts" => {
                 break;
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"office:script" =>
+                if xml_tag.name().as_ref().as_bytes() == b"office:script" =>
             {
                 let script = read_script(ctx, xml, xml_tag)?;
                 ctx.book.add_script(script);
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:event-listeners" => {}
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:event-listeners" => {}
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:event-listeners" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:event-listeners" => {}
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"script:event-listener" =>
+                if xml_tag.name().as_ref().as_bytes() == b"script:event-listener" =>
             {
                 let evt_listener = read_event_listener(ctx, xml_tag)?;
                 ctx.book.add_event_listener(evt_listener);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"script:event-listener" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"script:event-listener" => {}
 
             Event::Eof => {
                 break;
@@ -1915,46 +1942,39 @@ fn read_script(
 
 // reads the page-layout tag
 fn read_event_listener(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     super_tag: &BytesStart<'_>,
 ) -> Result<EventListener, OdsError> {
     let mut evt = EventListener::new();
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"script:event-name" => {
-                evt.event_name = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+            attr if attr.key.as_ref().as_bytes() == b"script:event-name" => {
+                evt.event_name = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
             }
-            attr if attr.key.as_ref() == b"script:language" => {
-                evt.script_lang = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+            attr if attr.key.as_ref().as_bytes() == b"script:language" => {
+                evt.script_lang = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
             }
-            attr if attr.key.as_ref() == b"script:macro-name" => {
-                evt.macro_name = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+            attr if attr.key.as_ref().as_bytes() == b"script:macro-name" => {
+                evt.macro_name = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
             }
-            attr if attr.key.as_ref() == b"xlink:actuate" => {
+            attr if attr.key.as_ref().as_bytes() == b"xlink:actuate" => {
                 evt.actuate = parse_xlink_actuate(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?;
             }
-            attr if attr.key.as_ref() == b"xlink:href" => {
-                evt.href = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+            attr if attr.key.as_ref().as_bytes() == b"xlink:href" => {
+                evt.href = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
             }
-            attr if attr.key.as_ref() == b"xlink:type" => {
-                evt.link_type = parse_xlink_type(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
-                )?;
+            attr if attr.key.as_ref().as_bytes() == b"xlink:type" => {
+                evt.link_type =
+                    parse_xlink_type(attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes())?;
             }
             attr => {
-                unused_attr("read_event_listener", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_event_listener",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -1978,7 +1998,7 @@ fn read_office_font_face_decls(
         }
         match &evt {
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:font-face" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:font-face" =>
             {
                 let name = copy_style_attr(ctx, font.attrmap_mut(), xml_tag)?;
                 font.set_name(name);
@@ -1987,7 +2007,9 @@ fn read_office_font_face_decls(
                 font = FontFaceDecl::new_empty();
                 font.set_origin(StyleOrigin::Content);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:font-face-decls" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:font-face-decls" =>
+            {
                 break;
             }
             Event::Eof => {
@@ -2014,18 +2036,20 @@ fn read_page_style(
     let mut pl = PageStyle::new_empty();
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"style:name" => {
-                let value =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"style:name" => {
+                let value = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 pl.set_name(value);
             }
-            attr if attr.key.as_ref() == b"style:page-usage" => {
-                let value =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"style:page-usage" => {
+                let value = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 pl.master_page_usage = Some(value.to_string());
             }
             attr => {
-                unused_attr("read_page_style", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_page_style",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -2041,32 +2065,33 @@ fn read_page_style(
         }
         match &evt {
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:page-layout-properties" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:page-layout-properties" =>
             {
                 copy_attr2(ctx, pl.style_mut(), xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:page-layout-properties" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"style:page-layout-properties" => {}
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:header-style" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:header-style" =>
             {
                 headerstyle = true;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:header-style" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:header-style" => {
                 headerstyle = false;
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:footer-style" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:footer-style" =>
             {
                 footerstyle = true;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:footer-style" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:footer-style" => {
                 footerstyle = false;
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:header-footer-properties" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:header-footer-properties" =>
             {
                 if headerstyle {
                     copy_attr2(ctx, pl.headerstyle_mut().style_mut(), xml_tag)?;
@@ -2075,16 +2100,16 @@ fn read_page_style(
                     copy_attr2(ctx, pl.footerstyle_mut().style_mut(), xml_tag)?;
                 }
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:header-footer-properties" => {
-            }
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"style:header-footer-properties" => {}
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:background-image" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:background-image" =>
             {
                 // noop for now. sets the background transparent.
             }
 
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:page-layout" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:page-layout" => {
                 break;
             }
             Event::Text(_) => (),
@@ -2114,32 +2139,40 @@ fn read_validations(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
             println!(" read_validations {:?}", evt);
         }
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:content-validation" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:content-validation" =>
+            {
                 read_validation(ctx, &mut valid, xml_tag)?;
                 ctx.book.add_validation(valid);
                 valid = Validation::new();
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"table:content-validation" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:content-validation" =>
+            {
                 read_validation(ctx, &mut valid, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:content-validation" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:content-validation" =>
+            {
                 ctx.book.add_validation(valid);
                 valid = Validation::new();
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"table:error-message" =>
+                if xml_tag.name().as_ref().as_bytes() == b"table:error-message" =>
             {
                 read_validation_error(ctx, xml, &mut valid, xml_tag, empty_tag)?;
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"table:help-message" =>
+                if xml_tag.name().as_ref().as_bytes() == b"table:help-message" =>
             {
                 read_validation_help(ctx, xml, &mut valid, xml_tag, empty_tag)?;
             }
 
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"table:content-validations" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"table:content-validations" =>
+            {
                 break;
             }
 
@@ -2166,17 +2199,20 @@ fn read_validation_help(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:display" => {
-                vh.set_display(parse_bool(&attr.value)?);
+            attr if attr.key.as_ref().as_bytes() == b"table:display" => {
+                vh.set_display(parse_bool(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"table:title" => {
+            attr if attr.key.as_ref().as_bytes() == b"table:title" => {
                 vh.set_title(Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.to_string(),
                 ));
             }
             attr => {
-                unused_attr("read_validations", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_validations",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -2209,37 +2245,34 @@ fn read_validation_error(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:display" => {
-                ve.set_display(parse_bool(&attr.value)?);
+            attr if attr.key.as_ref().as_bytes() == b"table:display" => {
+                ve.set_display(parse_bool(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"table:message-type" => {
-                let mt = match attr.value.as_ref() {
+            attr if attr.key.as_ref().as_bytes() == b"table:message-type" => {
+                let mt = match attr.value.as_ref().as_bytes() {
                     b"stop" => MessageType::Error,
                     b"warning" => MessageType::Warning,
                     b"information" => MessageType::Info,
                     _ => {
                         return Err(OdsError::Parse(
                             "unknown message-type",
-                            Some(
-                                attr.decoded_and_normalized_value(
-                                    XmlVersion::Implicit1_0,
-                                    ctx.decoder,
-                                )?
-                                .into(),
-                            ),
+                            Some(attr.normalized_value(XmlVersion::Implicit1_0)?.into()),
                         ));
                     }
                 };
                 ve.set_msg_type(mt);
             }
-            attr if attr.key.as_ref() == b"table:title" => {
+            attr if attr.key.as_ref().as_bytes() == b"table:title" => {
                 ve.set_title(Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.to_string(),
                 ));
             }
             attr => {
-                unused_attr("read_validations", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_validations",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -2263,34 +2296,36 @@ fn read_validation_error(
 }
 
 fn read_validation(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     valid: &mut Validation,
     super_tag: &BytesStart<'_>,
 ) -> Result<(), OdsError> {
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"table:name" => {
-                valid.set_name(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?,
-                );
+            attr if attr.key.as_ref().as_bytes() == b"table:name" => {
+                valid.set_name(attr.normalized_value(XmlVersion::Implicit1_0)?);
             }
-            attr if attr.key.as_ref() == b"table:condition" => {
+            attr if attr.key.as_ref().as_bytes() == b"table:condition" => {
                 // split off 'of:' prefix
-                let v = attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 valid.set_condition(Condition::new(v.split_at(3).1));
             }
-            attr if attr.key.as_ref() == b"table:allow-empty-cell" => {
-                valid.set_allow_empty(parse_bool(&attr.value)?);
+            attr if attr.key.as_ref().as_bytes() == b"table:allow-empty-cell" => {
+                valid.set_allow_empty(parse_bool(attr.value.as_bytes())?);
             }
-            attr if attr.key.as_ref() == b"table:base-cell-address" => {
-                let v = attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"table:base-cell-address" => {
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 valid.set_base_cell(parse_cellref(&v)?);
             }
-            attr if attr.key.as_ref() == b"table:display-list" => {
-                valid.set_display(attr.value.as_ref().try_into()?);
+            attr if attr.key.as_ref().as_bytes() == b"table:display-list" => {
+                valid.set_display(attr.value.as_ref().as_bytes().try_into()?);
             }
             attr => {
-                unused_attr("read_validation", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_validation",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -2311,11 +2346,13 @@ fn read_office_master_styles(
         }
         match &evt {
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:master-page" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:master-page" =>
             {
                 read_master_page(ctx, xml, origin, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:master-styles" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:master-styles" =>
+            {
                 break;
             }
             Event::Text(_) => (),
@@ -2343,35 +2380,34 @@ fn read_master_page(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"style:name" => {
-                masterpage.set_name(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"style:name" => {
+                masterpage.set_name(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
-            attr if attr.key.as_ref() == b"style:page-layout-name" => {
+            attr if attr.key.as_ref().as_bytes() == b"style:page-layout-name" => {
                 masterpage.set_pagestyle(
                     &attr
-                        .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
+                        .normalized_value(XmlVersion::Implicit1_0)?
                         .as_ref()
                         .into(),
                 );
             }
-            attr if attr.key.as_ref() == b"style:display-name" => {
+            attr if attr.key.as_ref().as_bytes() == b"style:display-name" => {
                 masterpage.set_display_name(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
+                    attr.normalized_value(XmlVersion::Implicit1_0)?
                         .as_ref()
                         .into(),
                 );
             }
-            attr if attr.key.as_ref() == b"style:next-style-name" => {
-                let v = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+            attr if attr.key.as_ref().as_bytes() == b"style:next-style-name" => {
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
                 masterpage.set_next_masterpage(&MasterPageRef::from(v));
             }
             attr => {
-                unused_attr("read_master_page", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_master_page",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -2383,31 +2419,39 @@ fn read_master_page(
             println!(" read_master_page {:?}", evt);
         }
         match &evt {
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"style:header" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"style:header" => {
+            Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:header" => {}
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:header" => {
                 masterpage.set_header(read_headerfooter(ctx, xml, xml_tag)?);
             }
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"style:header-first" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"style:header-first" => {
+            Event::Empty(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"style:header-first" => {}
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"style:header-first" =>
+            {
                 masterpage.set_header_first(read_headerfooter(ctx, xml, xml_tag)?);
             }
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"style:header-left" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"style:header-left" => {
+            Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:header-left" => {
+            }
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:header-left" => {
                 masterpage.set_header_left(read_headerfooter(ctx, xml, xml_tag)?);
             }
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"style:footer" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"style:footer" => {
+            Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:footer" => {}
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:footer" => {
                 masterpage.set_footer(read_headerfooter(ctx, xml, xml_tag)?);
             }
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"style:footer-first" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"style:footer-first" => {
+            Event::Empty(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"style:footer-first" => {}
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"style:footer-first" =>
+            {
                 masterpage.set_footer_first(read_headerfooter(ctx, xml, xml_tag)?);
             }
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"style:footer-left" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"style:footer-left" => {
+            Event::Empty(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:footer-left" => {
+            }
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:footer-left" => {
                 masterpage.set_footer_left(read_headerfooter(ctx, xml, xml_tag)?);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:master-page" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:master-page" => {
                 break;
             }
             Event::Eof => break,
@@ -2436,11 +2480,15 @@ fn read_headerfooter(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"style:display" => {
-                hf.set_display(parse_bool(&attr.value)?);
+            attr if attr.key.as_ref().as_bytes() == b"style:display" => {
+                hf.set_display(parse_bool(attr.value.as_bytes())?);
             }
             attr => {
-                unused_attr("read_headerfooter", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_headerfooter",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -2454,32 +2502,32 @@ fn read_headerfooter(
         }
         match &evt {
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:region-left" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:region-left" =>
             {
                 let reg = read_xml(ctx, xml, xml_tag, empty_tag)?;
                 hf.set_left(reg.into_vec()?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:region-center" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:region-center" =>
             {
                 let reg = read_xml(ctx, xml, xml_tag, empty_tag)?;
                 hf.set_center(reg.into_vec()?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:region-right" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:region-right" =>
             {
                 let reg = read_xml(ctx, xml, xml_tag, empty_tag)?;
                 hf.set_right(reg.into_vec()?);
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"text:p" =>
+                if xml_tag.name().as_ref().as_bytes() == b"text:p" =>
             {
                 let new_txt = read_text_or_tag(ctx, xml, xml_tag, empty_tag)?;
                 content = append_text(new_txt, content);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"text:h" =>
+                if xml_tag.name().as_ref().as_bytes() == b"text:h" =>
             {
                 let new_txt = read_text_or_tag(ctx, xml, xml_tag, empty_tag)?;
                 content = append_text(new_txt, content);
@@ -2525,27 +2573,27 @@ fn read_office_styles(
         }
         match &evt {
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:style" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:style" =>
             {
                 read_style_style(ctx, xml, origin, StyleUse::Named, xml_tag, empty_tag)?;
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:default-style" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:default-style" =>
             {
                 read_style_style(ctx, xml, origin, StyleUse::Default, xml_tag, empty_tag)?;
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:boolean-style"
-                    || xml_tag.name().as_ref() == b"number:date-style"
-                    || xml_tag.name().as_ref() == b"number:time-style"
-                    || xml_tag.name().as_ref() == b"number:number-style"
-                    || xml_tag.name().as_ref() == b"number:currency-style"
-                    || xml_tag.name().as_ref() == b"number:percentage-style"
-                    || xml_tag.name().as_ref() == b"number:text-style" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:boolean-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:date-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:time-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:number-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:currency-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:percentage-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:text-style" =>
             {
                 read_value_format(ctx, xml, origin, StyleUse::Named, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:styles" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:styles" => {
                 break;
             }
             Event::Text(_) => (),
@@ -2577,29 +2625,31 @@ fn read_office_automatic_styles(
         }
         match &evt {
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:style" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:style" =>
             {
                 read_style_style(ctx, xml, origin, StyleUse::Automatic, xml_tag, empty_tag)?;
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:boolean-style"
-                    || xml_tag.name().as_ref() == b"number:date-style"
-                    || xml_tag.name().as_ref() == b"number:time-style"
-                    || xml_tag.name().as_ref() == b"number:number-style"
-                    || xml_tag.name().as_ref() == b"number:currency-style"
-                    || xml_tag.name().as_ref() == b"number:percentage-style"
-                    || xml_tag.name().as_ref() == b"number:text-style" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:boolean-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:date-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:time-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:number-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:currency-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:percentage-style"
+                    || xml_tag.name().as_ref().as_bytes() == b"number:text-style" =>
             {
                 read_value_format(ctx, xml, origin, StyleUse::Automatic, xml_tag)?;
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:page-layout" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:page-layout" =>
             {
                 read_page_style(ctx, xml, xml_tag)?;
             }
 
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:automatic-styles" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:automatic-styles" =>
+            {
                 break;
             }
             Event::Text(_) => (),
@@ -2624,7 +2674,7 @@ fn read_value_format(
     styleuse: StyleUse,
     super_tag: &BytesStart<'_>,
 ) -> Result<(), OdsError> {
-    match super_tag.name().as_ref() {
+    match super_tag.name().as_ref().as_bytes() {
         b"number:boolean-style" => {
             let mut valuestyle = ValueFormatBoolean::new_empty();
             read_value_format_parts(ctx, xml, origin, styleuse, &mut valuestyle, super_tag)?;
@@ -2662,10 +2712,7 @@ fn read_value_format(
         }
         _ => {
             if cfg!(feature = "dump_unused") {
-                println!(
-                    " read_value_format unused {}",
-                    from_utf8(super_tag.name().as_ref())?
-                );
+                println!(" read_value_format unused {}", super_tag.name().as_ref());
             }
         }
     }
@@ -2697,7 +2744,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
         }
         match &evt {
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:boolean" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:boolean" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2708,7 +2755,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:number" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:number" =>
             {
                 valuestyle.push_part(read_part_number(
                     ctx,
@@ -2719,7 +2766,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:fraction" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:fraction" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2730,7 +2777,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:scientific-number" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:scientific-number" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2741,8 +2788,8 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:text"
-                    || xml_tag.name().as_ref() == b"loext:text" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:text"
+                    || xml_tag.name().as_ref().as_bytes() == b"loext:text" =>
             {
                 valuestyle.push_part(read_part_text(
                     ctx,
@@ -2754,7 +2801,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:am-pm" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:am-pm" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2765,7 +2812,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:day" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:day" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2776,7 +2823,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:day-of-week" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:day-of-week" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2787,7 +2834,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:era" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:era" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2798,7 +2845,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:hours" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:hours" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2809,7 +2856,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:minutes" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:minutes" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2820,7 +2867,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:month" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:month" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2831,7 +2878,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:quarter" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:quarter" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2842,7 +2889,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:seconds" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:seconds" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2853,7 +2900,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:week-of-year" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:week-of-year" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2864,7 +2911,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:year" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:year" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2876,7 +2923,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:currency-symbol" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:currency-symbol" =>
             {
                 valuestyle.push_part(read_part_text(
                     ctx,
@@ -2887,8 +2934,8 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:fill-character"
-                    || xml_tag.name().as_ref() == b"loext:fill-character" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:fill-character"
+                    || xml_tag.name().as_ref().as_bytes() == b"loext:fill-character" =>
             {
                 valuestyle.push_part(read_part_text(
                     ctx,
@@ -2899,7 +2946,7 @@ fn read_value_format_parts<T: ValueFormatTrait>(
                 )?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"number:text-content" =>
+                if xml_tag.name().as_ref().as_bytes() == b"number:text-content" =>
             {
                 valuestyle.push_part(read_part(
                     ctx,
@@ -2911,12 +2958,12 @@ fn read_value_format_parts<T: ValueFormatTrait>(
             }
 
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:map" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:map" =>
             {
                 valuestyle.push_stylemap(read_value_stylemap(ctx, xml_tag)?);
             }
             Event::Start(xml_tag) | Event::Empty(xml_tag)
-                if xml_tag.name().as_ref() == b"style:text-properties" =>
+                if xml_tag.name().as_ref().as_bytes() == b"style:text-properties" =>
             {
                 copy_attr2(ctx, valuestyle.textstyle_mut(), xml_tag)?;
             }
@@ -2994,7 +3041,7 @@ fn read_part_text(
                     part.append_content(entity(xml_ref)?);
                 }
                 Event::Text(xml_text) => {
-                    part.append_content(xml_text.decode()?);
+                    part.append_content(xml_text.as_ref());
                 }
                 Event::End(xml_tag) if xml_tag.name() == super_tag.name() => {
                     break;
@@ -3032,27 +3079,28 @@ fn read_part_number(
             }
             match &evt {
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"number:embedded-text" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"number:embedded-text" =>
                 {
                     for attr in xml_tag.attributes().with_checks(false) {
                         let attr = attr?;
-                        match attr.key.as_ref() {
+                        match attr.key.as_ref().as_bytes() {
                             b"number:position" => {
-                                part.set_position(parse_i32(&attr.value)?);
+                                part.set_position(parse_i32(attr.value.as_bytes())?);
                             }
                             _ => {
                                 unused_attr(
                                     "read_part_embedded_text",
-                                    xml_tag.name().as_ref(),
+                                    xml_tag.name().as_ref().as_bytes(),
                                     &attr,
                                 )?;
                             }
                         }
                     }
                 }
-                Event::End(xml_tag) if xml_tag.name().as_ref() == b"number:embedded-text" => {}
+                Event::End(xml_tag)
+                    if xml_tag.name().as_ref().as_bytes() == b"number:embedded-text" => {}
                 Event::Text(xml_text) => {
-                    part.set_content(parse_string(xml_text.as_ref())?);
+                    part.set_content(parse_string(xml_text.as_ref().as_bytes())?);
                 }
                 Event::End(xml_tag) if xml_tag.name() == super_tag.name() => {
                     break;
@@ -3083,8 +3131,8 @@ fn read_style_style(
 ) -> Result<(), OdsError> {
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"style:family" => {
-                match attr.value.as_ref() {
+            attr if attr.key.as_ref().as_bytes() == b"style:family" => {
+                match attr.value.as_ref().as_bytes() {
                     b"table" => read_tablestyle(ctx, xml, origin, style_use, super_tag, empty_tag)?,
                     b"table-column" => {
                         read_colstyle(ctx, xml, origin, style_use, super_tag, empty_tag)?
@@ -3148,15 +3196,19 @@ fn read_tablestyle(
                 println!(" read_table_style {:?}", evt);
             }
             match &evt {
-                Event::Start(xml_tag) | Event::Empty(xml_tag) => match xml_tag.name().as_ref() {
-                    b"style:table-properties" => copy_attr2(ctx, style.tablestyle_mut(), xml_tag)?,
-                    _ => {
-                        unused_event("read_table_style", &evt)?;
+                Event::Start(xml_tag) | Event::Empty(xml_tag) => {
+                    match xml_tag.name().as_ref().as_bytes() {
+                        b"style:table-properties" => {
+                            copy_attr2(ctx, style.tablestyle_mut(), xml_tag)?
+                        }
+                        _ => {
+                            unused_event("read_table_style", &evt)?;
+                        }
                     }
-                },
+                }
                 Event::Text(_) => (),
                 Event::End(xml_tag) => {
-                    if xml_tag.name().as_ref() == super_tag.name().as_ref() {
+                    if xml_tag.name().as_ref().as_bytes() == super_tag.name().as_ref().as_bytes() {
                         ctx.book.add_tablestyle(style);
                         break;
                     } else {
@@ -3204,14 +3256,16 @@ fn read_rowstyle(
                 println!(" read_rowstyle {:?}", evt);
             }
             match &evt {
-                Event::Start(xml_tag) | Event::Empty(xml_tag) => match xml_tag.name().as_ref() {
-                    b"style:table-row-properties" => {
-                        copy_attr2(ctx, style.rowstyle_mut(), xml_tag)?
+                Event::Start(xml_tag) | Event::Empty(xml_tag) => {
+                    match xml_tag.name().as_ref().as_bytes() {
+                        b"style:table-row-properties" => {
+                            copy_attr2(ctx, style.rowstyle_mut(), xml_tag)?
+                        }
+                        _ => {
+                            unused_event("read_rowstyle", &evt)?;
+                        }
                     }
-                    _ => {
-                        unused_event("read_rowstyle", &evt)?;
-                    }
-                },
+                }
                 Event::Text(_) => (),
                 Event::End(xml_tag) => {
                     if xml_tag.name() == super_tag.name() {
@@ -3261,14 +3315,16 @@ fn read_colstyle(
                 println!(" read_colstyle {:?}", evt);
             }
             match &evt {
-                Event::Start(xml_tag) | Event::Empty(xml_tag) => match xml_tag.name().as_ref() {
-                    b"style:table-column-properties" => {
-                        copy_attr2(ctx, style.colstyle_mut(), xml_tag)?
+                Event::Start(xml_tag) | Event::Empty(xml_tag) => {
+                    match xml_tag.name().as_ref().as_bytes() {
+                        b"style:table-column-properties" => {
+                            copy_attr2(ctx, style.colstyle_mut(), xml_tag)?
+                        }
+                        _ => {
+                            unused_event("read_colstyle", &evt)?;
+                        }
                     }
-                    _ => {
-                        unused_event("read_colstyle", &evt)?;
-                    }
-                },
+                }
                 Event::Text(_) => (),
                 Event::End(xml_tag) => {
                     if xml_tag.name() == super_tag.name() {
@@ -3319,29 +3375,29 @@ fn read_cellstyle(
             }
             match &evt {
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:table-cell-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:table-cell-properties" =>
                 {
                     copy_attr2(ctx, style.cellstyle_mut(), xml_tag)?;
                 }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:text-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:text-properties" =>
                 {
                     copy_attr2(ctx, style.textstyle_mut(), xml_tag)?;
                 }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:paragraph-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:paragraph-properties" =>
                 {
                     copy_attr2(ctx, style.paragraphstyle_mut(), xml_tag)?;
                 }
-                Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:paragraph-properties" => {
-                }
+                Event::End(xml_tag)
+                    if xml_tag.name().as_ref().as_bytes() == b"style:paragraph-properties" => {}
                 // Event::Start(xml_tag) | Event::Empty(xml_tag)
                 //     if xml_tag.name().as_ref() == b"style:graphic-properties" =>
                 // {
                 //     copy_attr(style.graphic_mut(), xml, xml_tag)?;
                 // }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:map" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:map" =>
                 {
                     style.push_stylemap(read_stylemap(ctx, xml_tag)?);
                 }
@@ -3398,24 +3454,25 @@ fn read_paragraphstyle(
             }
             match &evt {
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:text-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:text-properties" =>
                 {
                     copy_attr2(ctx, style.textstyle_mut(), xml_tag)?;
                 }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:paragraph-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:paragraph-properties" =>
                 {
                     copy_attr2(ctx, style.paragraphstyle_mut(), xml_tag)?;
                 }
-                Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:paragraph-properties" => {
-                }
+                Event::End(xml_tag)
+                    if xml_tag.name().as_ref().as_bytes() == b"style:paragraph-properties" => {}
                 // b"style:graphic-properties" => copy_attr(style.graphic_mut(), xml, xml_tag)?,
                 // b"style:map" => style.push_stylemap(read_stylemap(xml, xml_tag)?),
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:tab-stops" => {}
-                Event::End(xml_tag) if xml_tag.name().as_ref() == b"style:tab-stops" => {}
+                    if xml_tag.name().as_ref().as_bytes() == b"style:tab-stops" => {}
+                Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"style:tab-stops" => {
+                }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:tab-stop" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:tab-stop" =>
                 {
                     let mut ts = TabStop::new();
                     copy_attr2(ctx, ts.attrmap_mut(), xml_tag)?;
@@ -3469,7 +3526,7 @@ fn read_textstyle(
             }
             match &evt {
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:text-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:text-properties" =>
                 {
                     copy_attr2(ctx, style.textstyle_mut(), xml_tag)?;
                 }
@@ -3519,7 +3576,7 @@ fn read_rubystyle(
             }
             match &evt {
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:ruby-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:ruby-properties" =>
                 {
                     copy_attr2(ctx, style.rubystyle_mut(), xml_tag)?;
                 }
@@ -3569,17 +3626,17 @@ fn read_graphicstyle(
             }
             match &evt {
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:graphic-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:graphic-properties" =>
                 {
                     copy_attr2(ctx, style.graphicstyle_mut(), xml_tag)?;
                 }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:paragraph-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:paragraph-properties" =>
                 {
                     copy_attr2(ctx, style.paragraphstyle_mut(), xml_tag)?;
                 }
                 Event::Start(xml_tag) | Event::Empty(xml_tag)
-                    if xml_tag.name().as_ref() == b"style:text-properties" =>
+                    if xml_tag.name().as_ref().as_bytes() == b"style:text-properties" =>
                 {
                     copy_attr2(ctx, style.textstyle_mut(), xml_tag)?;
                 }
@@ -3602,25 +3659,26 @@ fn read_graphicstyle(
 
 // style:map inside a number style.
 fn read_value_stylemap(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     super_tag: &BytesStart<'_>,
 ) -> Result<ValueStyleMap, OdsError> {
     let mut sm = ValueStyleMap::default();
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"style:condition" => {
+            attr if attr.key.as_ref().as_bytes() == b"style:condition" => {
                 sm.set_condition(ValueCondition::new(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.to_string(),
                 ));
             }
-            attr if attr.key.as_ref() == b"style:apply-style-name" => {
-                sm.set_applied_style(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?,
-                );
+            attr if attr.key.as_ref().as_bytes() == b"style:apply-style-name" => {
+                sm.set_applied_style(attr.normalized_value(XmlVersion::Implicit1_0)?);
             }
             attr => {
-                unused_attr("read_value_stylemap", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_value_stylemap",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -3628,27 +3686,25 @@ fn read_value_stylemap(
     Ok(sm)
 }
 
-fn read_stylemap(ctx: &mut OdsContext, super_tag: &BytesStart<'_>) -> Result<StyleMap, OdsError> {
+fn read_stylemap(_ctx: &mut OdsContext, super_tag: &BytesStart<'_>) -> Result<StyleMap, OdsError> {
     let mut sm = StyleMap::new_empty();
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"style:condition" => {
+            attr if attr.key.as_ref().as_bytes() == b"style:condition" => {
                 sm.set_condition(Condition::new(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.to_string(),
                 ));
             }
-            attr if attr.key.as_ref() == b"style:apply-style-name" => {
-                let name =
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"style:apply-style-name" => {
+                let name = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 sm.set_applied_style(AnyStyleRef::from(name.as_ref()));
             }
-            attr if attr.key.as_ref() == b"style:base-cell-address" => {
-                let v = attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?;
+            attr if attr.key.as_ref().as_bytes() == b"style:base-cell-address" => {
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?;
                 sm.set_base_cell(Some(parse_cellref(v.as_ref())?));
             }
             attr => {
-                unused_attr("read_stylemap", super_tag.name().as_ref(), &attr)?;
+                unused_attr("read_stylemap", super_tag.name().as_ref().as_bytes(), &attr)?;
             }
         }
     }
@@ -3658,7 +3714,7 @@ fn read_stylemap(ctx: &mut OdsContext, super_tag: &BytesStart<'_>) -> Result<Sty
 
 /// Copies all attributes to the map, excluding "style:name" which is returned.
 fn copy_style_attr(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     attrmap: &mut AttrMap2,
     super_tag: &BytesStart<'_>,
 ) -> Result<String, OdsError> {
@@ -3666,17 +3722,12 @@ fn copy_style_attr(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"style:name" => {
-                name = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"style:name" => {
+                name = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
             attr => {
-                let k = from_utf8(attr.key.as_ref())?;
-                let v = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+                let k = from_utf8(attr.key.as_ref().as_bytes())?;
+                let v = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
                 attrmap.push_attr(k, v);
             }
         }
@@ -3687,17 +3738,15 @@ fn copy_style_attr(
 
 /// Copies all attributes to the given map.
 fn copy_attr2(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     attrmap: &mut AttrMap2,
     super_tag: &BytesStart<'_>,
 ) -> Result<(), OdsError> {
     for attr in super_tag.attributes().with_checks(false) {
         let attr = attr?;
 
-        let k = from_utf8(attr.key.as_ref())?;
-        let v = attr
-            .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-            .to_string();
+        let k = from_utf8(attr.key.as_ref().as_bytes())?;
+        let v = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
         attrmap.push_attr(k, v);
     }
 
@@ -3713,23 +3762,33 @@ fn read_ods_styles(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<(
         }
         match &evt {
             Event::Decl(_) => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:document-styles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-styles" =>
+            {
                 let (_, xmlns) = read_namespaces_and_version(ctx, xml_tag)?;
                 ctx.book.xmlns.insert("styles.xml".to_string(), xmlns);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:document-styles" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-styles" =>
+            {
                 // noop
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:font-face-decls" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:font-face-decls" =>
+            {
                 read_office_font_face_decls(ctx, xml, StyleOrigin::Styles)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:styles" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:styles" => {
                 read_office_styles(ctx, xml, StyleOrigin::Styles)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:automatic-styles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:automatic-styles" =>
+            {
                 read_office_automatic_styles(ctx, xml, StyleOrigin::Styles)?
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:master-styles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:master-styles" =>
+            {
                 read_office_master_styles(ctx, xml, StyleOrigin::Styles)?
             }
             Event::Eof => {
@@ -3848,13 +3907,16 @@ fn read_ods_metadata(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result
         }
 
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:document-meta" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-meta" =>
+            {
                 let (_, xmlns) = read_namespaces_and_version(ctx, xml_tag)?;
                 ctx.book.xmlns.insert("meta.xml".to_string(), xmlns);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:document-meta" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-meta" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:meta" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:meta" => {
                 read_office_meta(ctx, xml)?;
             }
 
@@ -3884,11 +3946,11 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
         }
 
         match &evt {
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:meta" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:meta" => {
                 break;
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:generator" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:generator" => {
                 ctx.book.metadata.generator = read_metadata_value(
                     ctx,
                     xml,
@@ -3897,7 +3959,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"dc:title" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"dc:title" => {
                 ctx.book.metadata.title = read_metadata_value(
                     ctx,
                     xml,
@@ -3906,7 +3968,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"dc:description" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"dc:description" => {
                 ctx.book.metadata.description = read_metadata_value(
                     ctx,
                     xml,
@@ -3915,7 +3977,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"dc:subject" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"dc:subject" => {
                 ctx.book.metadata.subject = read_metadata_value(
                     ctx,
                     xml,
@@ -3924,7 +3986,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:keyword" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:keyword" => {
                 ctx.book.metadata.keyword = read_metadata_value(
                     ctx,
                     xml,
@@ -3933,7 +3995,9 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:initial-creator" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:initial-creator" =>
+            {
                 ctx.book.metadata.initial_creator = read_metadata_value(
                     ctx,
                     xml,
@@ -3942,7 +4006,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"dc:creator" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"dc:creator" => {
                 ctx.book.metadata.creator = read_metadata_value(
                     ctx,
                     xml,
@@ -3951,7 +4015,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:printed-by" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:printed-by" => {
                 ctx.book.metadata.printed_by = read_metadata_value(
                     ctx,
                     xml,
@@ -3960,7 +4024,9 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:creation-date" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:creation-date" =>
+            {
                 ctx.book.metadata.creation_date = read_metadata_value(
                     ctx,
                     xml,
@@ -3969,7 +4035,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     || None,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"dc:date" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"dc:date" => {
                 ctx.book.metadata.date = read_metadata_value(
                     ctx,
                     xml,
@@ -3978,7 +4044,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     || None,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:print-date" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:print-date" => {
                 ctx.book.metadata.print_date = read_metadata_value(
                     ctx,
                     xml,
@@ -3987,7 +4053,7 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     || None,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"dc:language" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"dc:language" => {
                 ctx.book.metadata.language = read_metadata_value(
                     ctx,
                     xml,
@@ -3996,38 +4062,48 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
                     String::new,
                 )?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:editing-cycles" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:editing-cycles" =>
+            {
                 ctx.book.metadata.editing_cycles =
                     read_metadata_value(ctx, xml, xml_tag, parse_u32, || 0)?;
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:editing-duration" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:editing-duration" =>
+            {
                 ctx.book.metadata.editing_duration =
                     read_metadata_value(ctx, xml, xml_tag, parse_duration, Duration::default)?;
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:template" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:template" => {
                 ctx.book.metadata.template = read_metadata_template(ctx, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"meta:template" => {}
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:template" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:auto-reload" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:auto-reload" => {
                 ctx.book.metadata.auto_reload = read_metadata_auto_reload(ctx, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"meta:auto-reload" => {}
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:auto-reload" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:hyperlink-behaviour" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:hyperlink-behaviour" =>
+            {
                 ctx.book.metadata.hyperlink_behaviour =
                     read_metadata_hyperlink_behaviour(ctx, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"meta:hyperlink-behaviour" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:hyperlink-behaviour" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:document-statistic" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:document-statistic" =>
+            {
                 ctx.book.metadata.document_statistics =
                     read_metadata_document_statistics(ctx, xml_tag)?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"meta:document-statistic" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"meta:document-statistic" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"meta:user-defined" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"meta:user-defined" => {
                 let userdefined = read_metadata_user_defined(ctx, xml, xml_tag)?;
                 ctx.book.metadata.user_defined.push(userdefined);
             }
@@ -4050,45 +4126,40 @@ fn read_office_meta(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result<
 }
 
 fn read_metadata_template(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     tag: &BytesStart<'_>,
 ) -> Result<MetaTemplate, OdsError> {
     let mut template = MetaTemplate::default();
 
     for attr in tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"meta:date" => {
+            attr if attr.key.as_ref().as_bytes() == b"meta:date" => {
                 template.date = Some(parse_datetime(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
-            attr if attr.key.as_ref() == b"xlink:actuate" => {
+            attr if attr.key.as_ref().as_bytes() == b"xlink:actuate" => {
                 template.actuate = Some(parse_xlink_actuate(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
-            attr if attr.key.as_ref() == b"xlink:href" => {
-                template.href = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                )
+            attr if attr.key.as_ref().as_bytes() == b"xlink:href" => {
+                template.href = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string())
             }
-            attr if attr.key.as_ref() == b"xlink:title" => {
-                template.title = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                )
+            attr if attr.key.as_ref().as_bytes() == b"xlink:title" => {
+                template.title = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string())
             }
-            attr if attr.key.as_ref() == b"xlink:type" => {
+            attr if attr.key.as_ref().as_bytes() == b"xlink:type" => {
                 template.link_type = Some(parse_xlink_type(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
             attr => {
-                unused_attr("read_metadata_template", tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_metadata_template",
+                    tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -4097,45 +4168,42 @@ fn read_metadata_template(
 }
 
 fn read_metadata_auto_reload(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     tag: &BytesStart<'_>,
 ) -> Result<MetaAutoReload, OdsError> {
     let mut auto_reload = MetaAutoReload::default();
 
     for attr in tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"meta:delay" => {
+            attr if attr.key.as_ref().as_bytes() == b"meta:delay" => {
                 auto_reload.delay = Some(parse_duration(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
-            attr if attr.key.as_ref() == b"xlink:actuate" => {
+            attr if attr.key.as_ref().as_bytes() == b"xlink:actuate" => {
                 auto_reload.actuate = Some(parse_xlink_actuate(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
-            attr if attr.key.as_ref() == b"xlink:href" => {
-                auto_reload.href = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                )
+            attr if attr.key.as_ref().as_bytes() == b"xlink:href" => {
+                auto_reload.href = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string())
             }
-            attr if attr.key.as_ref() == b"xlink:show" => {
+            attr if attr.key.as_ref().as_bytes() == b"xlink:show" => {
                 auto_reload.show = Some(parse_xlink_show(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
-            attr if attr.key.as_ref() == b"xlink:type" => {
+            attr if attr.key.as_ref().as_bytes() == b"xlink:type" => {
                 auto_reload.link_type = Some(parse_xlink_type(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
             attr => {
-                unused_attr("read_metadata_auto_reload", tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_metadata_auto_reload",
+                    tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -4144,29 +4212,26 @@ fn read_metadata_auto_reload(
 }
 
 fn read_metadata_hyperlink_behaviour(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     tag: &BytesStart<'_>,
 ) -> Result<MetaHyperlinkBehaviour, OdsError> {
     let mut hyperlink_behaviour = MetaHyperlinkBehaviour::default();
 
     for attr in tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"office:targetframe-name" => {
-                hyperlink_behaviour.target_frame_name = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"office:targetframe-name" => {
+                hyperlink_behaviour.target_frame_name =
+                    Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
-            attr if attr.key.as_ref() == b"xlink:show" => {
+            attr if attr.key.as_ref().as_bytes() == b"xlink:show" => {
                 hyperlink_behaviour.show = Some(parse_xlink_show(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
+                    attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes(),
                 )?);
             }
             attr => {
                 unused_attr(
                     "read_metadata_hyperlink_behaviour",
-                    tag.name().as_ref(),
+                    tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -4177,41 +4242,33 @@ fn read_metadata_hyperlink_behaviour(
 }
 
 fn read_metadata_document_statistics(
-    ctx: &mut OdsContext,
+    _ctx: &mut OdsContext,
     tag: &BytesStart<'_>,
 ) -> Result<MetaDocumentStatistics, OdsError> {
     let mut document_statistics = MetaDocumentStatistics::default();
 
     for attr in tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"meta:cell-count" => {
-                document_statistics.cell_count = parse_u32(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
-                )?;
+            attr if attr.key.as_ref().as_bytes() == b"meta:cell-count" => {
+                document_statistics.cell_count =
+                    parse_u32(attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes())?;
             }
-            attr if attr.key.as_ref() == b"meta:object-count" => {
-                document_statistics.object_count = parse_u32(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
-                )?;
+            attr if attr.key.as_ref().as_bytes() == b"meta:object-count" => {
+                document_statistics.object_count =
+                    parse_u32(attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes())?;
             }
-            attr if attr.key.as_ref() == b"meta:ole-object-count" => {
-                document_statistics.ole_object_count = parse_u32(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
-                )?;
+            attr if attr.key.as_ref().as_bytes() == b"meta:ole-object-count" => {
+                document_statistics.ole_object_count =
+                    parse_u32(attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes())?;
             }
-            attr if attr.key.as_ref() == b"meta:table-count" => {
-                document_statistics.table_count = parse_u32(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_bytes(),
-                )?;
+            attr if attr.key.as_ref().as_bytes() == b"meta:table-count" => {
+                document_statistics.table_count =
+                    parse_u32(attr.normalized_value(XmlVersion::Implicit1_0)?.as_bytes())?;
             }
             attr => {
                 unused_attr(
                     "read_metadata_document_statistics",
-                    tag.name().as_ref(),
+                    tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -4230,17 +4287,12 @@ fn read_metadata_user_defined(
     let mut value_type = None;
     for attr in tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"meta:name" => {
-                user_defined.name = attr
-                    .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                    .to_string();
+            attr if attr.key.as_ref().as_bytes() == b"meta:name" => {
+                user_defined.name = attr.normalized_value(XmlVersion::Implicit1_0)?.to_string();
             }
-            attr if attr.key.as_ref() == b"meta:value-type" => {
+            attr if attr.key.as_ref().as_bytes() == b"meta:value-type" => {
                 value_type = Some(
-                    match attr
-                        .decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .as_ref()
-                    {
+                    match attr.normalized_value(XmlVersion::Implicit1_0)?.as_ref() {
                         "boolean" => "boolean",
                         "date" => "date",
                         "float" => "float",
@@ -4250,7 +4302,11 @@ fn read_metadata_user_defined(
                 );
             }
             attr => {
-                unused_attr("read_meta_user_defined", tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_meta_user_defined",
+                    tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -4268,11 +4324,11 @@ fn read_metadata_user_defined(
             }
             Event::Text(xml_text) => {
                 user_defined.value = match value_type {
-                    Some("boolean") => MetaValue::Boolean(parse_bool(xml_text)?),
-                    Some("date") => MetaValue::Datetime(parse_datetime(xml_text)?),
-                    Some("float") => MetaValue::Float(parse_f64(xml_text)?),
-                    Some("time") => MetaValue::TimeDuration(parse_duration(xml_text)?),
-                    _ => MetaValue::String(xml_text.decode()?.to_string()),
+                    Some("boolean") => MetaValue::Boolean(parse_bool(xml_text.as_bytes())?),
+                    Some("date") => MetaValue::Datetime(parse_datetime(xml_text.as_bytes())?),
+                    Some("float") => MetaValue::Float(parse_f64(xml_text.as_bytes())?),
+                    Some("time") => MetaValue::TimeDuration(parse_duration(xml_text.as_bytes())?),
+                    _ => MetaValue::String(xml_text.as_ref().to_string()),
                 };
             }
             Event::Eof => {
@@ -4314,7 +4370,7 @@ fn read_metadata_value<T>(
                 text.push_str(entity(xml_ref)?.as_ref());
             }
             Event::Text(xml_text) => {
-                text.push_str(xml_text.decode()?.as_ref());
+                text.push_str(xml_text.as_ref());
             }
             Event::Eof => {
                 break;
@@ -4346,13 +4402,16 @@ fn read_ods_settings(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Result
         match &evt {
             Event::Decl(_) => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:document-settings" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-settings" =>
+            {
                 let (_, xmlns) = read_namespaces_and_version(ctx, xml_tag)?;
                 ctx.book.xmlns.insert("settings.xml".to_string(), xmlns);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:document-settings" => {}
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"office:document-settings" => {}
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"office:settings" => {
+            Event::Start(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:settings" => {
                 read_office_settings(ctx, xml)?;
             }
 
@@ -4382,12 +4441,14 @@ fn read_office_settings(ctx: &mut OdsContext, xml: &mut OdsXmlReader<'_>) -> Res
             println!(" read_office_settings {:?}", evt);
         }
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-set" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-set" =>
+            {
                 let (name, set) = read_config_item_set(ctx, xml, xml_tag)?;
                 config.insert(name, set);
             }
 
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"office:settings" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"office:settings" => {
                 break;
             }
             Event::Eof => break,
@@ -4416,14 +4477,15 @@ fn read_config_item_set(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"config:name" => {
-                name = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"config:name" => {
+                name = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
             attr => {
-                unused_attr("read_config_item_set", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_config_item_set",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -4441,26 +4503,35 @@ fn read_config_item_set(
             println!(" read_office_item_set {:?}", evt);
         }
         match &evt {
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"config:config-item" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item" => {
+            Event::Empty(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item" => {}
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item" =>
+            {
                 let (name, val) = read_config_item(ctx, xml, xml_tag)?;
                 config_set.insert(name, val);
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-set" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-set" =>
+            {
                 let (name, val) = read_config_item_set(ctx, xml, xml_tag)?;
                 config_set.insert(name, val);
             }
             Event::Start(xml_tag)
-                if xml_tag.name().as_ref() == b"config:config-item-map-indexed" =>
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-indexed" =>
             {
                 let (name, val) = read_config_item_map_indexed(ctx, xml, xml_tag)?;
                 config_set.insert(name, val);
             }
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-map-named" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-named" =>
+            {
                 let (name, val) = read_config_item_map_named(ctx, xml, xml_tag)?;
                 config_set.insert(name, val);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-set" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-set" =>
+            {
                 break;
             }
             Event::Eof => break,
@@ -4487,16 +4558,13 @@ fn read_config_item_map_indexed(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"config:name" => {
-                name = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"config:name" => {
+                name = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
             attr => {
                 unused_attr(
                     "read_config_item_map_indexed",
-                    super_tag.name().as_ref(),
+                    super_tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -4520,12 +4588,16 @@ fn read_config_item_map_indexed(
             println!(" read_office_item_set {:?}", evt);
         }
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-map-entry" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-entry" =>
+            {
                 let (_, entry) = read_config_item_map_entry(ctx, xml, xml_tag)?;
                 config_vec.insert(index.to_string(), entry);
                 index += 1;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-map-indexed" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-indexed" =>
+            {
                 break;
             }
             Event::Eof => break,
@@ -4552,16 +4624,13 @@ fn read_config_item_map_named(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"config:name" => {
-                name = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"config:name" => {
+                name = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
             attr => {
                 unused_attr(
                     "read_config_item_map_named",
-                    super_tag.name().as_ref(),
+                    super_tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -4583,7 +4652,9 @@ fn read_config_item_map_named(
             println!(" read_config_item_map_named {:?}", evt);
         }
         match &evt {
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-map-entry" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-entry" =>
+            {
                 let (name, entry) = read_config_item_map_entry(ctx, xml, xml_tag)?;
 
                 let name = if let Some(name) = name {
@@ -4596,7 +4667,9 @@ fn read_config_item_map_named(
 
                 config_map.insert(name, entry);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-map-named" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-named" =>
+            {
                 break;
             }
             Event::Eof => break,
@@ -4623,16 +4696,13 @@ fn read_config_item_map_entry(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"config:name" => {
-                name = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"config:name" => {
+                name = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
             attr => {
                 unused_attr(
                     "read_config_item_map_entry",
-                    super_tag.name().as_ref(),
+                    super_tag.name().as_ref().as_bytes(),
                     &attr,
                 )?;
             }
@@ -4646,29 +4716,38 @@ fn read_config_item_map_entry(
             println!(" read_config_item_map_entry {:?}", evt);
         }
         match &evt {
-            Event::Empty(xml_tag) if xml_tag.name().as_ref() == b"config:config-item" => {}
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item" => {
+            Event::Empty(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item" => {}
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item" =>
+            {
                 let (name, val) = read_config_item(ctx, xml, xml_tag)?;
                 config_set.insert(name, ConfigItem::from(val));
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-set" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-set" =>
+            {
                 let (name, val) = read_config_item_set(ctx, xml, xml_tag)?;
                 config_set.insert(name, val);
             }
 
             Event::Start(xml_tag)
-                if xml_tag.name().as_ref() == b"config:config-item-map-indexed" =>
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-indexed" =>
             {
                 let (name, val) = read_config_item_map_indexed(ctx, xml, xml_tag)?;
                 config_set.insert(name, val);
             }
 
-            Event::Start(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-map-named" => {
+            Event::Start(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-named" =>
+            {
                 let (name, val) = read_config_item_map_named(ctx, xml, xml_tag)?;
                 config_set.insert(name, val);
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"config:config-item-map-entry" => {
+            Event::End(xml_tag)
+                if xml_tag.name().as_ref().as_bytes() == b"config:config-item-map-entry" =>
+            {
                 break;
             }
 
@@ -4710,14 +4789,11 @@ fn read_config_item(
 
     for attr in super_tag.attributes().with_checks(false) {
         match attr? {
-            attr if attr.key.as_ref() == b"config:name" => {
-                name = Some(
-                    attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, ctx.decoder)?
-                        .to_string(),
-                );
+            attr if attr.key.as_ref().as_bytes() == b"config:name" => {
+                name = Some(attr.normalized_value(XmlVersion::Implicit1_0)?.to_string());
             }
-            attr if attr.key.as_ref() == b"config:type" => {
-                val_type = match attr.value.as_ref() {
+            attr if attr.key.as_ref().as_bytes() == b"config:type" => {
+                val_type = match attr.value.as_ref().as_bytes() {
                     b"base64Binary" => ConfigValueType::Base64Binary,
                     b"boolean" => ConfigValueType::Boolean,
                     b"datetime" => ConfigValueType::DateTime,
@@ -4735,7 +4811,11 @@ fn read_config_item(
                 };
             }
             attr => {
-                unused_attr("read_config_item", super_tag.name().as_ref(), &attr)?;
+                unused_attr(
+                    "read_config_item",
+                    super_tag.name().as_ref().as_bytes(),
+                    &attr,
+                )?;
             }
         }
     }
@@ -4763,9 +4843,9 @@ fn read_config_item(
                 value.write_all(entity(xml_ref)?.as_bytes())?;
             }
             Event::Text(xml_text) => {
-                value.write_all(xml_text.decode()?.as_bytes())?;
+                value.write_all(xml_text.as_ref().as_bytes())?;
             }
-            Event::End(xml_tag) if xml_tag.name().as_ref() == b"config:config-item" => {
+            Event::End(xml_tag) if xml_tag.name().as_ref().as_bytes() == b"config:config-item" => {
                 let value = <Cow<'_, [u8]> as From<&Vec<u8>>>::from(value.as_ref());
                 match val_type {
                     ConfigValueType::None => {}
@@ -4832,7 +4912,7 @@ fn read_xml(
 ) -> Result<XmlTag, OdsError> {
     let mut stack = ctx.pop_xml_buf();
 
-    let mut tag = XmlTag::new(from_utf8(super_tag.name().as_ref())?);
+    let mut tag = XmlTag::new(from_utf8(super_tag.name().as_ref().as_bytes())?);
     copy_attr2(ctx, tag.attrmap_mut(), super_tag)?;
     stack.push(tag);
 
@@ -4845,7 +4925,7 @@ fn read_xml(
             }
             match &evt {
                 Event::Start(xml_tag) => {
-                    let mut tag = XmlTag::new(from_utf8(xml_tag.name().as_ref())?);
+                    let mut tag = XmlTag::new(from_utf8(xml_tag.name().as_ref().as_bytes())?);
                     copy_attr2(ctx, tag.attrmap_mut(), xml_tag)?;
                     stack.push(tag);
                 }
@@ -4862,7 +4942,7 @@ fn read_xml(
                     }
                 }
                 Event::Empty(xml_tag) => {
-                    let mut emptytag = XmlTag::new(from_utf8(xml_tag.name().as_ref())?);
+                    let mut emptytag = XmlTag::new(from_utf8(xml_tag.name().as_ref().as_bytes())?);
                     copy_attr2(ctx, emptytag.attrmap_mut(), xml_tag)?;
 
                     if let Some(parent) = stack.last_mut() {
@@ -4880,7 +4960,7 @@ fn read_xml(
                 }
                 Event::Text(xml_text) => {
                     if let Some(parent) = stack.last_mut() {
-                        parent.add_text(xml_text.decode()?.as_ref());
+                        parent.add_text(xml_text.as_ref());
                     } else {
                         unreachable!()
                     }
@@ -4917,7 +4997,7 @@ fn read_text_or_tag(
     // element. If there is only text this is not needed.
     let create_toplevel = |ctx: &mut OdsContext, t: Option<String>| -> Result<XmlTag, OdsError> {
         // No parent tag on the stack. Create the parent.
-        let mut toplevel = XmlTag::new(from_utf8(super_tag.name().as_ref())?);
+        let mut toplevel = XmlTag::new(from_utf8(super_tag.name().as_ref().as_bytes())?);
         copy_attr2(ctx, toplevel.attrmap_mut(), super_tag)?;
         if let Some(t) = t {
             toplevel.add_text(t);
@@ -4950,7 +5030,7 @@ fn read_text_or_tag(
                     }
 
                     // Set the new tag.
-                    let mut new_tag = XmlTag::new(from_utf8(xml_tag.name().as_ref())?);
+                    let mut new_tag = XmlTag::new(from_utf8(xml_tag.name().as_ref().as_bytes())?);
                     copy_attr2(ctx, new_tag.attrmap_mut(), xml_tag)?;
                     cellcontent = TextContent::Xml(new_tag)
                 }
@@ -4971,7 +5051,8 @@ fn read_text_or_tag(
                     }
                     if let Some(mut parent) = stack.pop() {
                         // Create the tag and append it immediately to the parent.
-                        let mut emptytag = XmlTag::new(from_utf8(xml_tag.name().as_ref())?);
+                        let mut emptytag =
+                            XmlTag::new(from_utf8(xml_tag.name().as_ref().as_bytes())?);
                         copy_attr2(ctx, emptytag.attrmap_mut(), xml_tag)?;
                         parent.add_tag(emptytag);
 
@@ -5004,7 +5085,7 @@ fn read_text_or_tag(
                     };
                 }
                 Event::Text(xml_text) => {
-                    let v = xml_text.decode()?;
+                    let v = xml_text.as_ref();
 
                     cellcontent = match cellcontent {
                         TextContent::Empty => {
@@ -5013,7 +5094,7 @@ fn read_text_or_tag(
                         }
                         TextContent::Text(mut old_txt) => {
                             // We have a previous plain text string. Append to it.
-                            old_txt.push_str(&v);
+                            old_txt.push_str(v);
                             TextContent::Text(old_txt)
                         }
                         TextContent::Xml(mut xml) => {
@@ -5030,7 +5111,7 @@ fn read_text_or_tag(
                     if !stack.is_empty() {
                         return Err(OdsError::Ods(format!(
                             "XML corrupted. Endtag {} occured before all elements are closed: {:?}",
-                            from_utf8(super_tag.name().as_ref())?,
+                            super_tag.name().as_ref(),
                             stack
                         )));
                     }
@@ -5041,7 +5122,7 @@ fn read_text_or_tag(
                         TextContent::Empty | TextContent::Text(_) => {
                             return Err(OdsError::Ods(format!(
                                 "XML corrupted. Endtag {} occured without start tag",
-                                from_utf8(xml_tag.name().as_ref())?
+                                xml_tag.name().as_ref()
                             )));
                         }
                         TextContent::Xml(tag) => {
@@ -5051,7 +5132,7 @@ fn read_text_or_tag(
                             } else {
                                 return Err(OdsError::Ods(format!(
                                     "XML corrupted. Endtag {} occured without start tag",
-                                    from_utf8(xml_tag.name().as_ref())?
+                                    xml_tag.name().as_ref()
                                 )));
                             }
                         }
@@ -5105,16 +5186,16 @@ where
                     result_buf.extend_from_slice(entity(xml_ref)?.as_bytes());
                 }
                 Event::Text(xml_text) => {
-                    result_buf.extend_from_slice(xml_text.as_ref());
+                    result_buf.extend_from_slice(xml_text.as_ref().as_bytes());
                 }
                 Event::End(xml_tag) if xml_tag.name() == super_tag.name() => {
                     break;
                 }
                 Event::Empty(xml_tag) | Event::Start(xml_tag) => {
-                    return Err(OdsError::Ods(from_utf8(xml_tag.as_ref())?.to_string()));
+                    return Err(OdsError::Ods(xml_tag.as_ref().to_string()));
                 }
                 Event::End(xml_tag) => {
-                    return Err(OdsError::Ods(from_utf8(xml_tag.as_ref())?.to_string()));
+                    return Err(OdsError::Ods(xml_tag.as_ref().to_string()));
                 }
                 Event::Eof => {
                     break;
@@ -5137,8 +5218,8 @@ fn entity(xml_ref: &BytesRef) -> Result<Cow<'static, str>, quick_xml::Error> {
     if let Some(cc) = xml_ref.resolve_char_ref()? {
         Ok(Cow::Owned(format!("{}", cc)))
     } else {
-        let xml_ref = xml_ref.decode()?;
-        match xml_ref.as_ref() {
+        let xml_ref = xml_ref.as_ref();
+        match xml_ref {
             "lt" => Ok(Cow::Borrowed("<")),
             "gt" => Ok(Cow::Borrowed(">")),
             "amp" => Ok(Cow::Borrowed("&")),
@@ -5153,8 +5234,8 @@ fn entity(xml_ref: &BytesRef) -> Result<Cow<'static, str>, quick_xml::Error> {
 fn unused_attr(func: &str, tag: &[u8], attr: &Attribute<'_>) -> Result<(), OdsError> {
     if cfg!(feature = "dump_unused") {
         let tag = from_utf8(tag)?;
-        let key = from_utf8(attr.key.as_ref())?;
-        let value = from_utf8(attr.value.as_ref())?;
+        let key = from_utf8(attr.key.as_ref().as_bytes())?;
+        let value = from_utf8(attr.value.as_ref().as_bytes())?;
         println!("unused attr: {} '{}' ({}:{})", func, tag, key, value);
     }
     Ok(())
@@ -5165,7 +5246,7 @@ fn unused_event(func: &str, evt: &Event<'_>) -> Result<(), OdsError> {
     if cfg!(feature = "dump_unused") {
         match &evt {
             Event::Text(xml_text) => {
-                if !xml_text.decode()?.trim().is_empty() {
+                if !xml_text.as_ref().trim().is_empty() {
                     println!("unused text: {} ({:?})", func, evt);
                 }
             }

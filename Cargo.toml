@@ -18,17 +18,17 @@ members = ["crates/spatie-spreadsheet-ods"]
 resolver = "3"
 
 [dependencies]
-calamine = { version = "0.38", features = ["chrono"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-csv = "1.4"
-encoding_rs = "0.8"
-encoding_rs_io = "0.1"
-jiff = { version = "1", default-features = false, features = ["std"] }
-rust_xlsxwriter = { version = "0.104", features = ["chrono", "constant_memory"] }
+calamine = { version = "0.39.0", features = ["chrono"] }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+csv = "1.4.0"
+encoding_rs = "0.8.44"
+encoding_rs_io = "0.1.8"
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
+rust_xlsxwriter = { version = "0.105.0", features = ["chrono", "constant_memory"] }
 spreadsheet-ods = { package = "spatie-spreadsheet-ods", version = "1.0.0", path = "crates/spatie-spreadsheet-ods", default-features = false }
 ssfmt = "0.1.2"
-tempfile = "3"
-thiserror = "2"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
 
 [lints.rust]
 unsafe_code = "forbid"

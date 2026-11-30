@@ -1,7 +1,6 @@
-use kparse::{Code, TokenizerError, TokenizerResult};
 use nom::combinator::opt;
+use nom::error::{Error as TokenizerError, ErrorKind};
 use nom::{AsBytes, AsChar, Parser};
-use std::fmt::{Display, Formatter};
 use std::hint::black_box;
 use std::str::from_utf8_unchecked;
 use std::time::Instant;
@@ -61,51 +60,43 @@ fn test_token() {
     println!("vx {:?}", Instant::now().duration_since(tt) / n);
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum RCode {
-    ANomError,
-
-    Byte,
-    Digit,
-    Integer,
-}
-
-impl Display for RCode {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self)
-    }
-}
-
-impl Code for RCode {
-    const NOM_ERROR: Self = Self::ANomError;
-}
-
 // #[cfg(debug_assertions)]
 // pub(crate) type KSpan<'s> = TrackSpan<'s, ACode, &'s [u8]>;
 // #[cfg(not(debug_assertions))]
 pub(crate) type KSpan<'s> = &'s [u8];
 // pub(crate) type KParserResult<'s, O> = ParserResult<ACode, KSpan<'s>, O>;
-pub(crate) type KTokenizerResult<'s, O> = TokenizerResult<RCode, KSpan<'s>, O>;
+pub(crate) type KTokenizerResult<'s, O> = nom::IResult<KSpan<'s>, O>;
 // pub(crate) type KParserError<'s> = ParserError<ACode, KSpan<'s>>;
-pub(crate) type KTokenizerError<'s> = TokenizerError<RCode, KSpan<'s>>;
+pub(crate) type KTokenizerError<'s> = TokenizerError<KSpan<'s>>;
 
 pub fn token_i16(input: &[u8]) -> KTokenizerResult<'_, i16> {
     let mut it = input.iter();
     match it.next() {
         Some(b'-') => {}
         Some(v) if v.is_dec_digit() => {}
-        _ => return Err(nom::Err::Error(KTokenizerError::new(RCode::Digit, input))),
+        _ => {
+            return Err(nom::Err::Error(KTokenizerError::new(
+                input,
+                ErrorKind::Digit,
+            )));
+        }
     }
     for b in it {
         if !b.is_dec_digit() {
-            return Err(nom::Err::Error(KTokenizerError::new(RCode::Digit, input)));
+            return Err(nom::Err::Error(KTokenizerError::new(
+                input,
+                ErrorKind::Digit,
+            )));
         }
     }
 
     let result = match unsafe { from_utf8_unchecked(input) }.parse::<i16>() {
         Ok(result) => result,
         Err(_) => {
-            return Err(nom::Err::Error(KTokenizerError::new(RCode::Integer, input)));
+            return Err(nom::Err::Error(KTokenizerError::new(
+                input,
+                ErrorKind::Digit,
+            )));
         }
     };
 
@@ -118,7 +109,10 @@ pub fn token_i16x(input: &[u8]) -> KTokenizerResult<'_, i16> {
     let result = match unsafe { from_utf8_unchecked(input) }.parse::<i16>() {
         Ok(result) => result,
         Err(_) => {
-            return Err(nom::Err::Error(KTokenizerError::new(RCode::Integer, input)));
+            return Err(nom::Err::Error(KTokenizerError::new(
+                input,
+                ErrorKind::Digit,
+            )));
         }
     };
 
@@ -126,22 +120,25 @@ pub fn token_i16x(input: &[u8]) -> KTokenizerResult<'_, i16> {
 }
 
 #[inline(always)]
-pub fn all_digits(input: &[u8]) -> TokenizerResult<RCode, &[u8], ()> {
+pub fn all_digits(input: &[u8]) -> KTokenizerResult<'_, ()> {
     for c in input {
         if !c.is_dec_digit() {
-            return Err(nom::Err::Error(KTokenizerError::new(RCode::Digit, input)));
+            return Err(nom::Err::Error(KTokenizerError::new(
+                input,
+                ErrorKind::Digit,
+            )));
         }
     }
     Ok((&input[input.len()..], ()))
 }
 
 #[inline(always)]
-pub(crate) fn byte(c: u8) -> impl Fn(&[u8]) -> TokenizerResult<RCode, &[u8], ()> {
+pub(crate) fn byte(c: u8) -> impl Fn(&[u8]) -> KTokenizerResult<'_, ()> {
     move |i: &[u8]| {
         if !i.is_empty() && i[0] == c {
             Ok((&i[1..], ()))
         } else {
-            Err(nom::Err::Error(KTokenizerError::new(RCode::Byte, i)))
+            Err(nom::Err::Error(KTokenizerError::new(i, ErrorKind::Tag)))
         }
     }
 }

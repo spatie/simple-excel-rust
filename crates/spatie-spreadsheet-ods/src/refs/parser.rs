@@ -1,14 +1,12 @@
-use crate::error::AsStatic;
+use crate::error::{AsStatic, Code, ParseError as TokenizerError};
 use crate::refs::parser::parser::{parse_col, parse_iri, parse_row, parse_sheet_name};
 use crate::refs::parser::tokens::colon;
 use crate::{CellRange, CellRef, ColRange, RowRange};
 use CRCode::*;
-use kparse::prelude::*;
-use kparse::{TokenizerError, TokenizerResult};
+use nom::Parser;
 use nom::character::complete::multispace1;
 use nom::combinator::all_consuming;
 use nom::multi::separated_list0;
-use nom::sequence::tuple;
 use std::fmt::{Display, Formatter};
 
 #[allow(clippy::enum_variant_names)]
@@ -16,13 +14,10 @@ use std::fmt::{Display, Formatter};
 pub(crate) enum CRCode {
     CRNomError,
 
-    CRCellRangeList,
     CRCellRange,
     CRColRange,
     CRRowRange,
     CRCellRef,
-
-    CRIri,
 
     CRCol,
     CRColInteger,
@@ -42,12 +37,10 @@ impl AsStatic<str> for CRCode {
     fn as_static(&self) -> &'static str {
         match self {
             CRNomError => "NomError",
-            CRCellRangeList => "CellRangeList",
             CRCellRange => "CellRange",
             CRColRange => "ColRange",
             CRRowRange => "RowRange",
             CRCellRef => "CellRef",
-            CRIri => "Iri",
             CRCol => "Col",
             CRColInteger => "ColInteger",
             CRColon => "Colon",
@@ -68,12 +61,10 @@ impl Display for CRCode {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         let str = match self {
             CRNomError => "Nom",
-            CRCellRangeList => "cell-range list",
             CRCellRange => "cell-range",
             CRColRange => "col-range",
             CRRowRange => "row-range",
             CRCellRef => "cell-ref",
-            CRIri => "iri",
             CRCol => "col",
             CRColInteger => "col int",
             CRColon => ":",
@@ -95,45 +86,50 @@ impl Code for CRCode {
     const NOM_ERROR: Self = Self::CRNomError;
 }
 
-define_span!(pub(crate) KSpan = CRCode, str);
-pub(crate) type KTokenizerResult<'s, O> = TokenizerResult<CRCode, KSpan<'s>, O>;
+pub(crate) type KSpan<'s> = &'s str;
+pub(crate) type KTokenizerResult<'s, O> =
+    nom::IResult<KSpan<'s>, O, TokenizerError<CRCode, KSpan<'s>>>;
 pub(crate) type KTokenizerError<'s> = TokenizerError<CRCode, KSpan<'s>>;
 
-pub(crate) fn parse_cell_ref(input: KSpan<'_>) -> KTokenizerResult<'_, CellRef> {
-    Track.enter(CRCellRef, input);
+fn with_code<'s, O>(
+    code: CRCode,
+    mut parser: impl Parser<KSpan<'s>, Output = O, Error = KTokenizerError<'s>>,
+) -> impl Parser<KSpan<'s>, Output = O, Error = KTokenizerError<'s>> {
+    move |input| {
+        parser
+            .parse(input)
+            .map_err(|error| error.map(|error| KTokenizerError::new(code, error.span)))
+    }
+}
 
-    let (rest, (iri, table, (abs_col, col), (abs_row, row))) = all_consuming(tuple((
+pub(crate) fn parse_cell_ref(input: KSpan<'_>) -> KTokenizerResult<'_, CellRef> {
+    let (rest, (iri, table, (abs_col, col), (abs_row, row))) = all_consuming((
         parse_iri, //
         parse_sheet_name,
         parse_col,
         parse_row,
-    )))(input)
-    .track()?;
+    ))
+    .parse(input)?;
 
-    Track.ok(
+    Ok((
         rest,
-        input,
         CellRef::new_all(iri, table, abs_row, row, abs_col, col),
-    )
+    ))
 }
 
 pub(crate) fn parse_cell_range_list(
     input: KSpan<'_>,
 ) -> KTokenizerResult<'_, Option<Vec<CellRange>>> {
-    Track.enter(CRCellRangeList, input);
-
-    let (rest, vec) = separated_list0(multispace1, parse_cell_range)(input).track()?;
+    let (rest, vec) = separated_list0(multispace1, parse_cell_range).parse(input)?;
 
     if vec.is_empty() {
-        Track.ok(rest, input, None)
+        Ok((rest, None))
     } else {
-        Track.ok(rest, input, Some(vec))
+        Ok((rest, Some(vec)))
     }
 }
 
 pub(crate) fn parse_cell_range(input: KSpan<'_>) -> KTokenizerResult<'_, CellRange> {
-    Track.enter(CRCellRange, input);
-
     let (
         rest,
         (
@@ -146,7 +142,7 @@ pub(crate) fn parse_cell_range(input: KSpan<'_>) -> KTokenizerResult<'_, CellRan
             (abs_to_col, to_col),
             (abs_to_row, to_row),
         ),
-    ) = tuple((
+    ) = (
         parse_iri,
         parse_sheet_name,
         parse_col,
@@ -155,63 +151,54 @@ pub(crate) fn parse_cell_range(input: KSpan<'_>) -> KTokenizerResult<'_, CellRan
         parse_sheet_name,
         parse_col,
         parse_row,
-    ))(input)
-    .track()?;
+    )
+        .parse(input)?;
 
-    Track.ok(
+    Ok((
         rest,
-        input,
         CellRange::new_all(
             iri, table, abs_row, row, abs_col, col, to_table, abs_to_row, to_row, abs_to_col,
             to_col,
         ),
-    )
+    ))
 }
 
 pub(crate) fn parse_col_range(input: KSpan<'_>) -> KTokenizerResult<'_, ColRange> {
-    Track.enter(CRColRange, input);
-
-    let (rest, (iri, table, (abs_col, col), _, to_table, (abs_to_col, to_col))) = tuple((
+    let (rest, (iri, table, (abs_col, col), _, to_table, (abs_to_col, to_col))) = (
         parse_iri,
         parse_sheet_name,
         parse_col,
         colon,
         parse_sheet_name,
         parse_col,
-    ))(input)
-    .track()?;
-
-    Track.ok(
-        rest,
-        input,
-        ColRange::new_all(iri, table, abs_col, col, to_table, abs_to_col, to_col),
     )
+        .parse(input)?;
+
+    Ok((
+        rest,
+        ColRange::new_all(iri, table, abs_col, col, to_table, abs_to_col, to_col),
+    ))
 }
 
 pub(crate) fn parse_row_range(input: KSpan<'_>) -> KTokenizerResult<'_, RowRange> {
-    Track.enter(CRRowRange, input);
-
-    let (rest, (iri, table, (abs_row, row), _, to_table, (abs_to_row, to_row))) = tuple((
+    let (rest, (iri, table, (abs_row, row), _, to_table, (abs_to_row, to_row))) = (
         parse_iri,
         parse_sheet_name,
         parse_row,
         colon,
         parse_sheet_name,
         parse_row,
-    ))(input)
-    .track()?;
-
-    Track.ok(
-        rest,
-        input,
-        RowRange::new_all(iri, table, abs_row, row, to_table, abs_to_row, to_row),
     )
+        .parse(input)?;
+
+    Ok((
+        rest,
+        RowRange::new_all(iri, table, abs_row, row, to_table, abs_to_row, to_row),
+    ))
 }
 
 mod conv {
     use crate::refs::parser::KSpan;
-    #[cfg(not(debug_assertions))]
-    use kparse::prelude::*;
     use std::error::Error;
     use std::fmt::{Display, Formatter};
     use std::num::IntErrorKind;
@@ -221,7 +208,7 @@ mod conv {
     /// Strips one leading and one trailing quote.
     pub(crate) fn unquote_single(i: KSpan<'_>) -> String {
         let i = match i.strip_prefix('\'') {
-            None => i.fragment(),
+            None => i,
             Some(s) => s,
         };
         let i = match i.strip_suffix('\'') {
@@ -234,11 +221,7 @@ mod conv {
 
     /// Parse a bool if a '$' exists.
     pub(crate) fn try_bool_from_abs_flag(i: Option<KSpan<'_>>) -> bool {
-        if let Some(i) = i {
-            *i.fragment() == "$"
-        } else {
-            false
-        }
+        if let Some(i) = i { i == "$" } else { false }
     }
 
     /// Error for try_u32_from_rowname.
@@ -289,7 +272,7 @@ mod conv {
     /// Parse a row number to a row index.
     #[allow(clippy::explicit_auto_deref)]
     pub(crate) fn try_u32_from_rowname(i: KSpan<'_>) -> Result<u32, ParseRownameError> {
-        match u32::from_str(i.fragment()) {
+        match u32::from_str(i) {
             Ok(v) if v > 0 => Ok(v - 1),
             Ok(_v) => Err(ParseRownameError::Zero),
             Err(e) => Err(match e.kind() {
@@ -333,7 +316,7 @@ mod conv {
     pub(crate) fn try_u32_from_colname(i: KSpan<'_>) -> Result<u32, ParseColnameError> {
         let mut col = 0u32;
 
-        for c in (*i).chars() {
+        for c in i.chars() {
             if !c.is_ascii_uppercase() {
                 return Err(ParseColnameError::InvalidChar);
             }
@@ -364,18 +347,12 @@ mod parser {
         col, dollar_nom, dot, hashtag, row, single_quoted_string, unquoted_sheet_name,
     };
     use crate::refs::parser::{KSpan, KTokenizerError, KTokenizerResult, conv};
-    use kparse::combinators::track;
-    use kparse::prelude::*;
     use nom::Parser;
     use nom::combinator::opt;
-    use nom::sequence::{terminated, tuple};
+    use nom::sequence::terminated;
 
     pub(crate) fn parse_iri(input: KSpan<'_>) -> KTokenizerResult<'_, Option<String>> {
-        let parsed = track(
-            CRIri, //
-            terminated(single_quoted_string, hashtag),
-        )
-        .parse(input);
+        let parsed = terminated(single_quoted_string, hashtag).parse(input);
 
         let (rest, iri) = match parsed {
             Ok((rest, iri)) => (rest, Some(iri)),
@@ -388,55 +365,40 @@ mod parser {
     }
     /// Sheet name
     pub(crate) fn parse_sheet_name(input: KSpan<'_>) -> KTokenizerResult<'_, Option<String>> {
-        tuple((
+        (
             opt(dollar_nom),
             opt(single_quoted_string.or(unquoted_sheet_name)),
             dot,
-        ))
-        .map(|(_, sheet_name, _)| sheet_name)
-        .parse(input)
+        )
+            .map(|(_, sheet_name, _)| sheet_name)
+            .parse(input)
     }
 
     pub(crate) fn parse_row(input: KSpan<'_>) -> KTokenizerResult<'_, (bool, u32)> {
-        track(CRRow, row)
-            .map_res(|(abs, row)| {
-                let abs = conv::try_bool_from_abs_flag(abs);
-                let row = match conv::try_u32_from_rowname(row) {
-                    Ok(v) => v,
-                    Err(_) => return Err(KTokenizerError::new(CRRowInteger, row).error()),
-                };
-                Ok((abs, row))
-            })
-            .parse(input)
+        let (rest, (abs, value)) = row(input)?;
+        let row = conv::try_u32_from_rowname(value)
+            .map_err(|_| nom::Err::Error(KTokenizerError::new(CRRowInteger, value)))?;
+        Ok((rest, (conv::try_bool_from_abs_flag(abs), row)))
     }
 
     pub(crate) fn parse_col(input: KSpan<'_>) -> KTokenizerResult<'_, (bool, u32)> {
-        track(CRCol, col)
-            .map_res(|(abs, col)| {
-                let abs = conv::try_bool_from_abs_flag(abs);
-                let col = match conv::try_u32_from_colname(col) {
-                    Ok(v) => v,
-                    Err(_) => return Err(KTokenizerError::new(CRColInteger, col).error()),
-                };
-                Ok((abs, col))
-            })
-            .parse(input)
+        let (rest, (abs, value)) = col(input)?;
+        let col = conv::try_u32_from_colname(value)
+            .map_err(|_| nom::Err::Error(KTokenizerError::new(CRColInteger, value)))?;
+        Ok((rest, (conv::try_bool_from_abs_flag(abs), col)))
     }
 }
 
 mod tokens {
     use crate::refs::parser::CRCode::*;
     use crate::refs::parser::conv::unquote_single;
-    use crate::refs::parser::{KSpan, KTokenizerResult};
-    use kparse::combinators::pchar;
-    use kparse::prelude::*;
+    use crate::refs::parser::{KSpan, KTokenizerResult, with_code};
     use nom::Parser;
     use nom::branch::alt;
     use nom::bytes::complete::{tag, take_while1};
     use nom::character::complete::{alpha1, char as nchar, digit1};
     use nom::combinator::{opt, recognize};
     use nom::multi::{count, many0};
-    use nom::sequence::tuple;
 
     const SINGLE_QUOTE: char = '\'';
 
@@ -445,22 +407,24 @@ mod tokens {
     /// Returns the string within the outer quotes. The double quotes are not
     /// reduced.
     pub(crate) fn single_quoted_string(input: KSpan<'_>) -> KTokenizerResult<'_, String> {
-        recognize(tuple((
-            pchar(SINGLE_QUOTE).with_code(CRSingleQuoteStart),
-            recognize(many0(alt((
-                take_while1(|v| v != SINGLE_QUOTE),
-                recognize(count(nchar(SINGLE_QUOTE), 2)),
-            ))))
-            .with_code(CRString),
-            pchar(SINGLE_QUOTE).with_code(CRSingleQuoteEnd),
-        )))
+        recognize((
+            with_code(CRSingleQuoteStart, recognize(nchar(SINGLE_QUOTE))),
+            with_code(
+                CRString,
+                recognize(many0(alt((
+                    take_while1(|v| v != SINGLE_QUOTE),
+                    recognize(count(nchar(SINGLE_QUOTE), 2)),
+                )))),
+            ),
+            with_code(CRSingleQuoteEnd, recognize(nchar(SINGLE_QUOTE))),
+        ))
         .map(unquote_single)
         .parse(input)
     }
 
     /// Hashtag
     pub(crate) fn hashtag(input: KSpan<'_>) -> KTokenizerResult<'_, KSpan<'_>> {
-        tag("#").with_code(CRHash).parse(input)
+        with_code(CRHash, tag("#")).parse(input)
     }
 
     const T: bool = true;
@@ -480,51 +444,53 @@ mod tokens {
     // SheetName ::= QuotedSheetName | '$'? [^\]\. #$']+
     // QuotedSheetName ::= '$'? SingleQuoted
     pub(crate) fn unquoted_sheet_name(i: KSpan<'_>) -> KTokenizerResult<'_, String> {
-        take_while1(|v| {
-            if (v as i32) < 128 {
-                SHEET_NAME[v as usize]
-            } else {
-                true
-            }
-        })
-        .with_code(CRUnquotedName)
-        .map(|v: KSpan<'_>| v.fragment().to_string())
+        with_code(
+            CRUnquotedName,
+            take_while1(|v| {
+                if (v as i32) < 128 {
+                    SHEET_NAME[v as usize]
+                } else {
+                    true
+                }
+            }),
+        )
+        .map(|v: KSpan<'_>| v.to_string())
         .parse(i)
     }
 
     /// Parse dollar
     pub(crate) fn dollar_nom(input: KSpan<'_>) -> KTokenizerResult<'_, KSpan<'_>> {
-        tag("$").with_code(CRDollar).parse(input)
+        with_code(CRDollar, tag("$")).parse(input)
     }
 
     /// Parse dot
     pub(crate) fn dot(input: KSpan<'_>) -> KTokenizerResult<'_, KSpan<'_>> {
-        tag(".").with_code(CRDot).parse(input)
+        with_code(CRDot, tag(".")).parse(input)
     }
 
     /// Parse colon
     pub(crate) fn colon(input: KSpan<'_>) -> KTokenizerResult<'_, KSpan<'_>> {
-        tag(":").with_code(CRColon).parse(input)
+        with_code(CRColon, tag(":")).parse(input)
     }
 
     // Column ::= '$'? [A-Z]+
     /// Column label
     pub(crate) fn col(i: KSpan<'_>) -> KTokenizerResult<'_, (Option<KSpan<'_>>, KSpan<'_>)> {
-        tuple((
+        (
             opt(dollar_nom), //
-            alpha1.with_code(CRCol),
-        ))
-        .parse(i)
+            with_code(CRCol, alpha1),
+        )
+            .parse(i)
     }
 
     // Row ::= '$'? [1-9] [0-9]*
     /// Row label
     pub(crate) fn row(i: KSpan<'_>) -> KTokenizerResult<'_, (Option<KSpan<'_>>, KSpan<'_>)> {
-        tuple((
+        (
             opt(dollar_nom), //
-            digit1.with_code(CRRow),
-        ))
-        .parse(i)
+            with_code(CRRow, digit1),
+        )
+            .parse(i)
     }
 }
 
@@ -534,26 +500,23 @@ mod tests {
     use crate::refs::parser::tokens::{col, row};
     use crate::refs::parser::{parse_cell_range, parse_cell_ref, parse_col_range, parse_row_range};
     use crate::{CellRange, CellRef, ColRange, RowRange};
-    use kparse::test::{CheckTrace, str_parse};
-
-    const R: CheckTrace = CheckTrace;
 
     #[test]
     pub(crate) fn test_col() {
-        str_parse(&mut None, "", col).err(CRCol).q(R);
-        str_parse(&mut None, "$A", col).ok_any().q(R);
-        str_parse(&mut None, "$", col).err(CRCol).q(R);
-        str_parse(&mut None, "A", col).ok_any().q(R);
-        str_parse(&mut None, "$A ", col).ok_any().rest(" ").q(R);
+        assert!(matches!(col(""), Err(nom::Err::Error(error)) if error.code == CRCol));
+        assert!(col("$A").is_ok());
+        assert!(matches!(col("$"), Err(nom::Err::Error(error)) if error.code == CRCol));
+        assert!(col("A").is_ok());
+        assert_eq!(col("$A ").unwrap().0, " ");
     }
 
     #[test]
     pub(crate) fn test_row() {
-        str_parse(&mut None, "", row).err(CRRow).q(R);
-        str_parse(&mut None, "$1", row).ok_any().q(R);
-        str_parse(&mut None, "$", row).err(CRRow).q(R);
-        str_parse(&mut None, "1", row).ok_any().q(R);
-        str_parse(&mut None, "$1 ", row).ok_any().rest(" ").q(R);
+        assert!(matches!(row(""), Err(nom::Err::Error(error)) if error.code == CRRow));
+        assert!(row("$1").is_ok());
+        assert!(matches!(row("$"), Err(nom::Err::Error(error)) if error.code == CRRow));
+        assert!(row("1").is_ok());
+        assert_eq!(row("$1 ").unwrap().0, " ");
     }
 
     #[test]
@@ -577,46 +540,52 @@ mod tests {
             (result.row_abs(), result.col_abs()) == *test
         }
 
-        str_parse(&mut None, "", parse_cell_ref).err_any().q(R);
-        str_parse(&mut None, "'iri'#.A1", parse_cell_ref)
-            .ok(iri, "iri")
-            .q(R);
-        str_parse(&mut None, "'iri'#.A1", parse_cell_ref)
-            .ok(iri, "iri")
-            .q(R);
-        str_parse(&mut None, "'sheet'.A1", parse_cell_ref)
-            .ok(table, "sheet")
-            .q(R);
-        str_parse(&mut None, ".A1", parse_cell_ref)
-            .ok(row_col, &(0, 0))
-            .ok(absolute, &(false, false))
-            .q(R);
-        str_parse(&mut None, ".A", parse_cell_ref).err(CRRow).q(R);
-        str_parse(&mut None, ".1", parse_cell_ref).err(CRCol).q(R);
-        str_parse(&mut None, "A1", parse_cell_ref).err(CRDot).q(R);
-        str_parse(&mut None, ".$A$1", parse_cell_ref)
-            .ok(row_col, &(0, 0))
-            .ok(absolute, &(true, true))
-            .q(R);
-        str_parse(&mut None, ".$A $1", parse_cell_ref)
-            .err(CRRow)
-            .q(R);
-        str_parse(&mut None, ".$ A$1", parse_cell_ref)
-            .err(CRCol)
-            .q(R);
-        str_parse(&mut None, ".$A$ 1", parse_cell_ref)
-            .err(CRRow)
-            .q(R);
-        str_parse(&mut None, ".$A$$1", parse_cell_ref)
-            .err(CRRow)
-            .q(R);
-        str_parse(&mut None, ".$$A$$1", parse_cell_ref)
-            .err(CRCol)
-            .q(R);
-        str_parse(&mut None, "'iri'#$'sheet'.$A$1", parse_cell_ref)
-            .ok(iri, "iri")
-            .ok(table, "sheet")
-            .q(R);
+        assert!(parse_cell_ref("").is_err());
+        {
+            let (_, value) = parse_cell_ref("'iri'#.A1").unwrap();
+            assert!(iri(&value, "iri"));
+        };
+        {
+            let (_, value) = parse_cell_ref("'iri'#.A1").unwrap();
+            assert!(iri(&value, "iri"));
+        };
+        {
+            let (_, value) = parse_cell_ref("'sheet'.A1").unwrap();
+            assert!(table(&value, "sheet"));
+        };
+        {
+            let (_, value) = parse_cell_ref(".A1").unwrap();
+            assert!(row_col(&value, &(0, 0)));
+            assert!(absolute(&value, &(false, false)));
+        };
+        assert!(matches!(parse_cell_ref(".A"), Err(nom::Err::Error(error)) if error.code == CRRow));
+        assert!(matches!(parse_cell_ref(".1"), Err(nom::Err::Error(error)) if error.code == CRCol));
+        assert!(matches!(parse_cell_ref("A1"), Err(nom::Err::Error(error)) if error.code == CRDot));
+        {
+            let (_, value) = parse_cell_ref(".$A$1").unwrap();
+            assert!(row_col(&value, &(0, 0)));
+            assert!(absolute(&value, &(true, true)));
+        };
+        assert!(
+            matches!(parse_cell_ref(".$A $1"), Err(nom::Err::Error(error)) if error.code == CRRow)
+        );
+        assert!(
+            matches!(parse_cell_ref(".$ A$1"), Err(nom::Err::Error(error)) if error.code == CRCol)
+        );
+        assert!(
+            matches!(parse_cell_ref(".$A$ 1"), Err(nom::Err::Error(error)) if error.code == CRRow)
+        );
+        assert!(
+            matches!(parse_cell_ref(".$A$$1"), Err(nom::Err::Error(error)) if error.code == CRRow)
+        );
+        assert!(
+            matches!(parse_cell_ref(".$$A$$1"), Err(nom::Err::Error(error)) if error.code == CRCol)
+        );
+        {
+            let (_, value) = parse_cell_ref("'iri'#$'sheet'.$A$1").unwrap();
+            assert!(iri(&value, "iri"));
+            assert!(table(&value, "sheet"));
+        };
     }
 
     #[test]
@@ -652,56 +621,56 @@ mod tests {
             (result.to_row_abs(), result.to_col_abs()) == *test
         }
 
-        str_parse(&mut None, "", parse_cell_range).err(CRDot).q(R);
-        str_parse(&mut None, "'iri'#.A1:.C3", parse_cell_range)
-            .ok(iri, "iri")
-            .q(R);
-        str_parse(&mut None, "'sheet'.A1:.C3", parse_cell_range)
-            .ok(table, "sheet")
-            .q(R);
-        str_parse(&mut None, ".A1:.C3", parse_cell_range)
-            .ok(row_col, &(0, 0))
-            .ok(to_row_col, &(2, 2))
-            .q(R);
-        str_parse(&mut None, ".$A$1:.$C$3", parse_cell_range)
-            .ok(row_col, &(0, 0))
-            .ok(absolute, &(true, true))
-            .ok(to_row_col, &(2, 2))
-            .ok(to_absolute, &(true, true))
-            .q(R);
-        str_parse(&mut None, "'fun'.$A$1:'nofun'.$C$3", parse_cell_range)
-            .ok(table, "fun")
-            .ok(to_table, "nofun")
-            .q(R);
-        str_parse(&mut None, ".A1:.C3", parse_cell_range)
-            .ok_any()
-            .q(R);
-        str_parse(&mut None, ".A1:.3", parse_cell_range)
-            .err(CRCol)
-            .q(R);
-        str_parse(&mut None, ".A1:.C", parse_cell_range)
-            .err(CRRow)
-            .q(R);
-        str_parse(&mut None, ".A:.C3", parse_cell_range)
-            .err(CRRow)
-            .q(R);
-        str_parse(&mut None, ".1:.C3", parse_cell_range)
-            .err(CRCol)
-            .q(R);
-        str_parse(&mut None, ":.C3", parse_cell_range)
-            .err(CRDot)
-            .q(R);
-        str_parse(&mut None, "A1:C3", parse_cell_range)
-            .err(CRDot)
-            .q(R);
-        str_parse(
-            &mut None,
-            "'external'#'fun'.$A$1:'nofun'.$C$3",
-            parse_cell_range,
-        )
-        .ok(table, "fun")
-        .ok(to_table, "nofun")
-        .q(R);
+        assert!(matches!(parse_cell_range(""), Err(nom::Err::Error(error)) if error.code == CRDot));
+        {
+            let (_, value) = parse_cell_range("'iri'#.A1:.C3").unwrap();
+            assert!(iri(&value, "iri"));
+        };
+        {
+            let (_, value) = parse_cell_range("'sheet'.A1:.C3").unwrap();
+            assert!(table(&value, "sheet"));
+        };
+        {
+            let (_, value) = parse_cell_range(".A1:.C3").unwrap();
+            assert!(row_col(&value, &(0, 0)));
+            assert!(to_row_col(&value, &(2, 2)));
+        };
+        {
+            let (_, value) = parse_cell_range(".$A$1:.$C$3").unwrap();
+            assert!(row_col(&value, &(0, 0)));
+            assert!(absolute(&value, &(true, true)));
+            assert!(to_row_col(&value, &(2, 2)));
+            assert!(to_absolute(&value, &(true, true)));
+        };
+        {
+            let (_, value) = parse_cell_range("'fun'.$A$1:'nofun'.$C$3").unwrap();
+            assert!(table(&value, "fun"));
+            assert!(to_table(&value, "nofun"));
+        };
+        assert!(parse_cell_range(".A1:.C3").is_ok());
+        assert!(
+            matches!(parse_cell_range(".A1:.3"), Err(nom::Err::Error(error)) if error.code == CRCol)
+        );
+        assert!(
+            matches!(parse_cell_range(".A1:.C"), Err(nom::Err::Error(error)) if error.code == CRRow)
+        );
+        assert!(
+            matches!(parse_cell_range(".A:.C3"), Err(nom::Err::Error(error)) if error.code == CRRow)
+        );
+        assert!(
+            matches!(parse_cell_range(".1:.C3"), Err(nom::Err::Error(error)) if error.code == CRCol)
+        );
+        assert!(
+            matches!(parse_cell_range(":.C3"), Err(nom::Err::Error(error)) if error.code == CRDot)
+        );
+        assert!(
+            matches!(parse_cell_range("A1:C3"), Err(nom::Err::Error(error)) if error.code == CRDot)
+        );
+        {
+            let (_, value) = parse_cell_range("'external'#'fun'.$A$1:'nofun'.$C$3").unwrap();
+            assert!(table(&value, "fun"));
+            assert!(to_table(&value, "nofun"));
+        };
     }
 
     #[test]
@@ -722,30 +691,40 @@ mod tests {
             (result.col(), result.to_col()) == *test
         }
 
-        str_parse(&mut None, "", parse_col_range).err(CRDot).q(R);
-        str_parse(&mut None, "'iri'#.A:.C", parse_col_range)
-            .ok(iri, "iri")
-            .q(R);
-        str_parse(&mut None, "'sheet'.A:.C", parse_col_range)
-            .ok(sheet_name, "sheet")
-            .q(R);
-        str_parse(&mut None, ".A:.C", parse_col_range)
-            .ok(col_col, &(0, 2))
-            .q(R);
-        str_parse(&mut None, ".1:", parse_col_range).err(CRCol).q(R);
-        str_parse(&mut None, ".A", parse_col_range)
-            .err(CRColon)
-            .q(R);
-        str_parse(&mut None, ":", parse_col_range).err(CRDot).q(R);
-        str_parse(&mut None, ":.A", parse_col_range).err(CRDot).q(R);
-        str_parse(&mut None, ":A", parse_col_range).err(CRDot).q(R);
-        str_parse(&mut None, ".5:.7", parse_col_range)
-            .err(CRCol)
-            .q(R);
-        str_parse(&mut None, "'iri'#'sheet'.$A:.$C", parse_col_range)
-            .ok(iri, "iri")
-            .ok(sheet_name, "sheet")
-            .q(R);
+        assert!(matches!(parse_col_range(""), Err(nom::Err::Error(error)) if error.code == CRDot));
+        {
+            let (_, value) = parse_col_range("'iri'#.A:.C").unwrap();
+            assert!(iri(&value, "iri"));
+        };
+        {
+            let (_, value) = parse_col_range("'sheet'.A:.C").unwrap();
+            assert!(sheet_name(&value, "sheet"));
+        };
+        {
+            let (_, value) = parse_col_range(".A:.C").unwrap();
+            assert!(col_col(&value, &(0, 2)));
+        };
+        assert!(
+            matches!(parse_col_range(".1:"), Err(nom::Err::Error(error)) if error.code == CRCol)
+        );
+        assert!(
+            matches!(parse_col_range(".A"), Err(nom::Err::Error(error)) if error.code == CRColon)
+        );
+        assert!(matches!(parse_col_range(":"), Err(nom::Err::Error(error)) if error.code == CRDot));
+        assert!(
+            matches!(parse_col_range(":.A"), Err(nom::Err::Error(error)) if error.code == CRDot)
+        );
+        assert!(
+            matches!(parse_col_range(":A"), Err(nom::Err::Error(error)) if error.code == CRDot)
+        );
+        assert!(
+            matches!(parse_col_range(".5:.7"), Err(nom::Err::Error(error)) if error.code == CRCol)
+        );
+        {
+            let (_, value) = parse_col_range("'iri'#'sheet'.$A:.$C").unwrap();
+            assert!(iri(&value, "iri"));
+            assert!(sheet_name(&value, "sheet"));
+        };
     }
 
     #[test]
@@ -766,28 +745,36 @@ mod tests {
             (result.row(), result.to_row()) == *test
         }
 
-        str_parse(&mut None, "", parse_row_range).err(CRDot).q(R);
-        str_parse(&mut None, "'iri'#.1:.3", parse_row_range)
-            .ok(iri, "iri")
-            .q(R);
-        str_parse(&mut None, "'sheet'.1:.3", parse_row_range)
-            .ok(sheet_name, "sheet")
-            .q(R);
-        str_parse(&mut None, ".1:.3", parse_row_range)
-            .ok(row_row, &(0, 2))
-            .q(R);
-        str_parse(&mut None, ".1:", parse_row_range).err(CRDot).q(R);
-        str_parse(&mut None, ".1", parse_row_range)
-            .err(CRColon)
-            .q(R);
-        str_parse(&mut None, ":", parse_row_range).err(CRDot).q(R);
-        str_parse(&mut None, ":.1", parse_row_range).err(CRDot).q(R);
-        str_parse(&mut None, ".C:.E", parse_row_range)
-            .err(CRRow)
-            .q(R);
-        str_parse(&mut None, "'iri'#'sheet'.$1:.$3", parse_row_range)
-            .ok(iri, "iri")
-            .ok(sheet_name, "sheet")
-            .q(R);
+        assert!(matches!(parse_row_range(""), Err(nom::Err::Error(error)) if error.code == CRDot));
+        {
+            let (_, value) = parse_row_range("'iri'#.1:.3").unwrap();
+            assert!(iri(&value, "iri"));
+        };
+        {
+            let (_, value) = parse_row_range("'sheet'.1:.3").unwrap();
+            assert!(sheet_name(&value, "sheet"));
+        };
+        {
+            let (_, value) = parse_row_range(".1:.3").unwrap();
+            assert!(row_row(&value, &(0, 2)));
+        };
+        assert!(
+            matches!(parse_row_range(".1:"), Err(nom::Err::Error(error)) if error.code == CRDot)
+        );
+        assert!(
+            matches!(parse_row_range(".1"), Err(nom::Err::Error(error)) if error.code == CRColon)
+        );
+        assert!(matches!(parse_row_range(":"), Err(nom::Err::Error(error)) if error.code == CRDot));
+        assert!(
+            matches!(parse_row_range(":.1"), Err(nom::Err::Error(error)) if error.code == CRDot)
+        );
+        assert!(
+            matches!(parse_row_range(".C:.E"), Err(nom::Err::Error(error)) if error.code == CRRow)
+        );
+        {
+            let (_, value) = parse_row_range("'iri'#'sheet'.$1:.$3").unwrap();
+            assert!(iri(&value, "iri"));
+            assert!(sheet_name(&value, "sheet"));
+        };
     }
 }
