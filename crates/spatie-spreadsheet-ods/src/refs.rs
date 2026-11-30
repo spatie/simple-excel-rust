@@ -7,10 +7,8 @@ use crate::refs::format_refs::{
     fmt_cell_range, fmt_cell_ref, fmt_col, fmt_col_range, fmt_row, fmt_row_range,
 };
 use crate::refs::parser::CRCode::{CRCellRange, CRCellRef, CRColRange, CRRowRange};
-use crate::refs::parser::{CRCode, KTokenizerError};
+use crate::refs::parser::KTokenizerError;
 use get_size2::GetSize;
-use kparse::Track;
-use kparse::provider::StdTracker;
 use std::fmt;
 use std::fmt::{Display, Formatter};
 
@@ -1138,11 +1136,8 @@ mod format_refs {
 
 /// Parse a cell reference.
 pub fn parse_cellref(buf: &str) -> Result<CellRef, OdsError> {
-    let trk: StdTracker<CRCode, _> = Track::new_tracker();
-    let span = Track::new_span(&trk, buf);
-
-    let (rest, tok) = parser::parse_cell_ref(span)?;
-    if rest.len() > 0 {
+    let (rest, tok) = parser::parse_cell_ref(buf)?;
+    if !rest.is_empty() {
         Err(nom::Err::Error(KTokenizerError::new(CRCellRef, rest)))?
     } else {
         Ok(tok)
@@ -1151,11 +1146,8 @@ pub fn parse_cellref(buf: &str) -> Result<CellRef, OdsError> {
 
 /// Parse a cell reference.
 pub fn parse_cellrange(buf: &str) -> Result<CellRange, OdsError> {
-    let trk: StdTracker<CRCode, _> = Track::new_tracker();
-    let span = Track::new_span(&trk, buf);
-
-    let (rest, tok) = parser::parse_cell_range(span)?;
-    if rest.len() > 0 {
+    let (rest, tok) = parser::parse_cell_range(buf)?;
+    if !rest.is_empty() {
         Err(nom::Err::Error(KTokenizerError::new(CRCellRange, rest)))?
     } else {
         Ok(tok)
@@ -1164,11 +1156,8 @@ pub fn parse_cellrange(buf: &str) -> Result<CellRange, OdsError> {
 
 /// Parse a cell reference.
 pub fn parse_colrange(buf: &str) -> Result<ColRange, OdsError> {
-    let trk: StdTracker<CRCode, _> = Track::new_tracker();
-    let span = Track::new_span(&trk, buf);
-
-    let (rest, tok) = parser::parse_col_range(span)?;
-    if rest.len() > 0 {
+    let (rest, tok) = parser::parse_col_range(buf)?;
+    if !rest.is_empty() {
         Err(nom::Err::Error(KTokenizerError::new(CRColRange, rest)))?
     } else {
         Ok(tok)
@@ -1177,11 +1166,8 @@ pub fn parse_colrange(buf: &str) -> Result<ColRange, OdsError> {
 
 /// Parse a cell reference.
 pub fn parse_rowrange(buf: &str) -> Result<RowRange, OdsError> {
-    let trk: StdTracker<CRCode, _> = Track::new_tracker();
-    let span = Track::new_span(&trk, buf);
-
-    let (rest, tok) = parser::parse_row_range(span)?;
-    if rest.len() > 0 {
+    let (rest, tok) = parser::parse_row_range(buf)?;
+    if !rest.is_empty() {
         Err(nom::Err::Error(KTokenizerError::new(CRRowRange, rest)))?
     } else {
         Ok(tok)
@@ -1190,10 +1176,7 @@ pub fn parse_rowrange(buf: &str) -> Result<RowRange, OdsError> {
 
 /// Parse a list of range refs
 pub fn parse_cellranges(buf: &str) -> Result<Option<Vec<CellRange>>, OdsError> {
-    let trk: StdTracker<CRCode, _> = Track::new_tracker();
-    let span = Track::new_span(&trk, buf);
-
-    match parser::parse_cell_range_list(span) {
+    match parser::parse_cell_range_list(buf) {
         Ok((_, ranges)) => Ok(ranges),
         Err(err) => Err(err.into()),
     }

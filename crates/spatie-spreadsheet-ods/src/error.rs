@@ -2,16 +2,45 @@
 //! Error type.
 //!
 
-use kparse::{Code, TokenizerError};
-use nom_locate::LocatedSpan;
 use std::error::Error;
 use std::fmt::{Debug, Display, Formatter};
-use std::str::from_utf8;
 
 /// For conversion of TokenizerError.
 /// Analog of AsRef with static lifetime.
 pub(crate) trait AsStatic<T: ?Sized> {
     fn as_static(&self) -> &'static T;
+}
+
+pub(crate) trait Code {
+    const NOM_ERROR: Self;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParseError<C, I> {
+    pub(crate) code: C,
+    pub(crate) span: I,
+}
+
+impl<C, I> ParseError<C, I> {
+    pub(crate) fn new(code: C, span: I) -> Self {
+        Self { code, span }
+    }
+}
+
+impl<C: Code, I> nom::error::ParseError<I> for ParseError<C, I> {
+    fn from_error_kind(input: I, _: nom::error::ErrorKind) -> Self {
+        Self::new(C::NOM_ERROR, input)
+    }
+
+    fn append(_: I, _: nom::error::ErrorKind, other: Self) -> Self {
+        other
+    }
+}
+
+impl<C: Code, I, E> nom::error::FromExternalError<I, E> for ParseError<C, I> {
+    fn from_external_error(input: I, _: nom::error::ErrorKind, _: E) -> Self {
+        Self::new(C::NOM_ERROR, input)
+    }
 }
 
 /// Result type.
@@ -152,11 +181,11 @@ impl From<base64::DecodeError> for OdsError {
     }
 }
 
-impl<C> From<nom::Err<TokenizerError<C, &[u8]>>> for OdsError
+impl<C> From<nom::Err<ParseError<C, &[u8]>>> for OdsError
 where
     C: AsStatic<str>,
 {
-    fn from(value: nom::Err<TokenizerError<C, &[u8]>>) -> Self {
+    fn from(value: nom::Err<ParseError<C, &[u8]>>) -> Self {
         match value {
             nom::Err::Incomplete(_) => OdsError::Parse("incomplete", None),
             nom::Err::Error(e) | nom::Err::Failure(e) => OdsError::Parse(
@@ -167,45 +196,16 @@ where
     }
 }
 
-impl<C> From<nom::Err<TokenizerError<C, &str>>> for OdsError
+impl<C> From<nom::Err<ParseError<C, &str>>> for OdsError
 where
     C: AsStatic<str>,
 {
-    fn from(value: nom::Err<TokenizerError<C, &str>>) -> Self {
+    fn from(value: nom::Err<ParseError<C, &str>>) -> Self {
         match value {
             nom::Err::Incomplete(_) => OdsError::Parse("incomplete", None),
             nom::Err::Error(e) | nom::Err::Failure(e) => {
                 OdsError::Parse(e.code.as_static(), Some(e.span.into()))
             }
-        }
-    }
-}
-
-impl<'s, C, X> From<nom::Err<TokenizerError<C, LocatedSpan<&'s str, X>>>> for OdsError
-where
-    C: Code + AsStatic<str>,
-{
-    fn from(value: nom::Err<TokenizerError<C, LocatedSpan<&'s str, X>>>) -> Self {
-        match value {
-            nom::Err::Incomplete(_) => OdsError::Parse("incomplete", None),
-            nom::Err::Error(e) | nom::Err::Failure(e) => {
-                OdsError::Parse(e.code.as_static(), Some((*e.span).into()))
-            }
-        }
-    }
-}
-
-impl<'s, C, X> From<nom::Err<TokenizerError<C, LocatedSpan<&'s [u8], X>>>> for OdsError
-where
-    C: Code + AsStatic<str>,
-{
-    fn from(value: nom::Err<TokenizerError<C, LocatedSpan<&'s [u8], X>>>) -> Self {
-        match value {
-            nom::Err::Incomplete(_) => OdsError::Parse("incomplete", None),
-            nom::Err::Error(e) | nom::Err::Failure(e) => OdsError::Parse(
-                e.code.as_static(),
-                Some(from_utf8(*e.span).unwrap_or("decoding failed").into()),
-            ),
         }
     }
 }
