@@ -7,13 +7,17 @@ pub(crate) fn format_duration2(v: Duration) -> impl Display {
 
     impl Display for Tmp {
         fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+            if self.0 < Duration::zero() {
+                f.write_str("-")?;
+            }
+            let duration = self.0.abs();
             write!(
                 f,
-                "PT{}H{}M{}.{}S",
-                self.0.num_hours(),
-                self.0.num_minutes() % 60,
-                self.0.num_seconds() % 60,
-                self.0.num_milliseconds() % 1000
+                "PT{}H{}M{}.{:09}S",
+                duration.num_hours(),
+                duration.num_minutes() % 60,
+                duration.num_seconds() % 60,
+                duration.subsec_nanos()
             )
         }
     }

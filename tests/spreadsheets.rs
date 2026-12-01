@@ -354,6 +354,31 @@ fn xlsx_and_ods_roundtrip_types_dates_formulas_and_per_sheet_headers() {
 }
 
 #[test]
+fn ods_roundtrips_fractional_and_negative_durations() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("durations.ods");
+    let durations = [
+        chrono::Duration::zero(),
+        chrono::Duration::milliseconds(5),
+        chrono::Duration::milliseconds(50),
+        chrono::Duration::nanoseconds(123_456_789),
+        chrono::Duration::seconds(178_245) + chrono::Duration::nanoseconds(1),
+        chrono::Duration::nanoseconds(-1),
+        chrono::Duration::milliseconds(-50),
+        chrono::Duration::seconds(-178_245) - chrono::Duration::nanoseconds(123_456_789),
+    ];
+    let mut writer = Writer::create(&path).unwrap();
+    for duration in durations {
+        writer.add_row([("elapsed", duration)]).unwrap();
+    }
+    writer.close().unwrap();
+
+    let data = rows(Reader::create(&path).unwrap());
+    let actual: Vec<_> = data.iter().map(|row| row["elapsed"].clone()).collect();
+    assert_eq!(actual, durations.map(Value::Duration));
+}
+
+#[test]
 fn xlsx_header_row_and_cell_styles_and_layout_survive_constant_memory_writes() {
     for explicit in [false, true] {
         let directory = tempfile::tempdir().unwrap();

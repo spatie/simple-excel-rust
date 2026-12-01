@@ -2,6 +2,13 @@
 
 All notable changes to `spatie-simple-excel` will be documented in this file.
 
+## 2.0.0 - 2026-12-01
+
+- Return `SimpleExcelReader` directly from `create_with_type`, without an infallible `Result` wrapper. Remove `?` or `.unwrap()` after this constructor when upgrading from 1.x. Extension-detecting `create` remains fallible.
+- Preserve fractional ODS durations down to nanoseconds instead of scaling milliseconds incorrectly or truncating precision.
+- Read and write negative ODS durations through `spatie-spreadsheet-ods` 1.0.2.
+- Borrow existing header keys when calling value formatters instead of cloning them.
+
 ## 1.0.1 - 2026-11-30
 
 - Update dependencies and publish `spatie-spreadsheet-ods` 1.0.1 with the nom 8 parser migration.
