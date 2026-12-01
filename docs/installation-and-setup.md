@@ -15,6 +15,6 @@ No office application or external executable is required. The package uses `csv`
 
 XLSX exports use temporary disk space for constant-memory worksheets. XLSX and ODS downloads need a writable temporary directory until the completed archive can be copied to your output.
 
-## Upgrading from 1.x
+## Upgrading from 1.0.1
 
 `SimpleExcelReader::create_with_type(path, file_type)` now returns the reader directly. Remove `?` or `.unwrap()` after that constructor. The extension-detecting `create(path)` still returns a `Result`. Files are opened when you request rows, headers or sheet metadata, so handle read errors at those operations.
