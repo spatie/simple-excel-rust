@@ -38,6 +38,22 @@ Reading an Excel file is identical to reading a CSV file. Just make sure that th
 
 Use `SimpleExcelReader::create_with_type(path, FileType::Csv)` when the path has no extension or a different one. `FileType` is exported by this crate.
 
+```rust
+use spatie_simple_excel::{FileType, SimpleExcelReader};
+
+# fn main() -> Result<(), spatie_simple_excel::Error> {
+# let directory = tempfile::tempdir()?;
+# let path = directory.path().join("people");
+# std::fs::write(&path, "name\nJane\n")?;
+let reader = SimpleExcelReader::create_with_type(path, FileType::Csv);
+let rows = reader.get_rows()?.collect::<Result<Vec<_>, _>>()?;
+# assert_eq!(rows[0]["name"].as_str(), Some("Jane"));
+# Ok(())
+# }
+```
+
+`create_with_type` is infallible. `create` returns an error for an unsupported extension; both defer opening the file until rows or metadata are requested.
+
 Reader configuration consumes and returns the reader. Files open when you request rows, headers or sheet metadata, not when you call `create`.
 
 ### Working with iterators

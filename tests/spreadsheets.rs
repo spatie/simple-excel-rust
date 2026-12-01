@@ -163,7 +163,6 @@ fn csv_encoding_delimiter_and_enclosure_can_be_combined() {
     fs::write(&path, b"'name';'note'\n'Andr\xe9';'a;b'\n").unwrap();
     let data = rows(
         Reader::create_with_type(path, FileType::Csv)
-            .unwrap()
             .use_delimiter(b';')
             .unwrap()
             .use_encoding("Windows-1252")

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     fmt,
     fs::File,
     io::{BufReader, Read},
@@ -59,12 +60,13 @@ impl SimpleExcelReader {
     /// Creates a reader, detecting CSV, XLSX or ODS from the extension.
     /// The file is opened when rows, headers or sheet metadata are requested.
     pub fn create(path: impl AsRef<Path>) -> Result<Self, Error> {
-        Self::create_with_type(&path, FileType::from_path(&path)?)
+        Ok(Self::create_with_type(&path, FileType::from_path(&path)?))
     }
 
-    /// Creates a reader with an explicit type, irrespective of extension.
-    pub fn create_with_type(path: impl AsRef<Path>, file_type: FileType) -> Result<Self, Error> {
-        Ok(Self {
+    /// Configures a reader with an explicit type, without opening the file.
+    /// Opening and parsing errors are returned when requesting rows or metadata.
+    pub fn create_with_type(path: impl AsRef<Path>, file_type: FileType) -> Self {
+        Self {
             path: path.as_ref().into(),
             file_type,
             delimiter: b',',
@@ -85,7 +87,7 @@ impl SimpleExcelReader {
             empty_rows: false,
             skip: 0,
             take: None,
-        })
+        }
     }
 
     /// Returns the input path.
@@ -624,10 +626,10 @@ impl Iterator for Rows {
                 *s = s.trim_matches(|c| chars.contains(c)).into();
             }
             if let Some(callback) = &self.formatter {
-                let key = row
-                    .headers
-                    .as_ref()
-                    .map_or_else(|| index.to_string(), |h| h[index].clone());
+                let key = row.headers.as_ref().map_or_else(
+                    || Cow::Owned(index.to_string()),
+                    |h| Cow::Borrowed(h[index].as_str()),
+                );
                 *value = callback(std::mem::take(value), &key);
             }
         }
