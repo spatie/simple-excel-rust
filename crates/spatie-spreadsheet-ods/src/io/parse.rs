@@ -342,7 +342,8 @@ fn token_datetime(input: KSpan<'_>) -> KTokenResult<'_, NaiveDateTime> {
 
 #[inline(always)]
 fn token_duration(input: KSpan<'_>) -> KTokenResult<'_, Duration> {
-    let (_, (_, day, time)) = all_consuming((
+    let (_, (negative, _, day, time)) = all_consuming((
+        opt(byte(b'-')),
         byte(b'P'),
         // these do not occur?
         //opt(terminated(token_datepart, byte(b'Y'))),
@@ -392,7 +393,7 @@ fn token_duration(input: KSpan<'_>) -> KTokenResult<'_, Duration> {
         }
     }
 
-    Ok(result)
+    Ok(if negative.is_some() { -result } else { result })
 }
 
 #[inline(always)]

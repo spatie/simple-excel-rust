@@ -216,3 +216,35 @@ fn read_text() -> Result<(), OdsError> {
 
     Ok(())
 }
+
+#[test]
+fn roundtrips_fractional_and_negative_durations() -> Result<(), OdsError> {
+    use chrono::Duration;
+
+    let durations = [
+        Duration::zero(),
+        Duration::milliseconds(5),
+        Duration::milliseconds(50),
+        Duration::nanoseconds(123_456_789),
+        Duration::seconds(178_245) + Duration::nanoseconds(1),
+        Duration::nanoseconds(-1),
+        Duration::milliseconds(-50),
+        Duration::seconds(-178_245) - Duration::nanoseconds(123_456_789),
+    ];
+    let mut book = WorkBook::new_empty();
+    let mut sheet = Sheet::new("Durations");
+    for (row, duration) in durations.iter().enumerate() {
+        sheet.set_value(row as u32, 0, *duration);
+    }
+    book.push_sheet(sheet);
+
+    let bytes = write_ods_buf(&mut book, Vec::new())?;
+    let decoded = read_ods_buf(&bytes)?;
+    for (row, duration) in durations.iter().enumerate() {
+        assert_eq!(
+            decoded.sheet(0).value(row as u32, 0).as_timeduration_opt(),
+            Some(*duration)
+        );
+    }
+    Ok(())
+}

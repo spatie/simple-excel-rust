@@ -62,6 +62,24 @@ The `close` method finalizes the archive. Call it before reading the file and to
 
 The Excel limits are 1,048,576 rows and 16,384 columns per sheet; create a new sheet before reaching the row limit. Spreadsheet numbers must be finite. Integers beyond the exact f64 range may lose precision; write identifiers as text.
 
+### Writing durations
+
+Pass a `chrono::Duration` to write an elapsed time rather than a time of day. ODS preserves nanosecond precision and negative durations, including durations longer than 24 hours. XLSX stores durations as floating-point day counts after truncating to milliseconds; its default display format hides fractional seconds.
+
+```rust
+# use spatie_simple_excel::{SimpleExcelReader, SimpleExcelWriter, Value};
+# fn main() -> Result<(), spatie_simple_excel::Error> {
+# let directory = tempfile::tempdir()?;
+# let path = directory.path().join("timings.ods");
+let mut writer = SimpleExcelWriter::create(&path)?;
+writer.add_row([("elapsed", chrono::Duration::milliseconds(5))])?;
+writer.close()?;
+# let row = SimpleExcelReader::create(path)?.get_rows()?.next().unwrap()?;
+# assert_eq!(row["elapsed"], Value::Duration(chrono::Duration::milliseconds(5)));
+# Ok(())
+# }
+```
+
 <a id="memory-usage"></a>
 
 ### Memory usage
