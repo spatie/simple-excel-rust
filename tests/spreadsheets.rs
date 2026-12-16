@@ -354,6 +354,22 @@ fn xlsx_and_ods_roundtrip_types_dates_formulas_and_per_sheet_headers() {
 }
 
 #[test]
+fn xlsx_preserves_array_constants_at_the_end_of_formulas() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("array-formula.xlsx");
+    let mut writer = Writer::create(&path).unwrap();
+    writer
+        .add_row([("formula", Value::Formula("={1,2,3}".into()))])
+        .unwrap();
+    writer.close().unwrap();
+
+    assert_eq!(
+        rows(Reader::create(&path).unwrap().keep_formulas())[0]["formula"],
+        Value::Formula("={1,2,3}".into())
+    );
+}
+
+#[test]
 fn ods_roundtrips_fractional_and_negative_durations() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("durations.ods");
