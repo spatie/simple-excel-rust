@@ -2,6 +2,11 @@
 
 All notable changes to `spatie-simple-excel` will be documented in this file.
 
+## 1.0.3 - 2026-12-16
+
+- Update calamine to 0.40 for malformed spreadsheet handling fixes. Re-exported calamine types now come from 0.40; callers using the native reader should update matching dependencies.
+- ODS error cells now produce `Value::Error` instead of `Value::String`, matching XLSX error cells.
+
 ## 1.0.2 - 2026-12-01
 
 - Return `SimpleExcelReader` directly from `create_with_type`, without an infallible `Result` wrapper. Remove `?` or `.unwrap()` after this constructor when upgrading from 1.0.1. Extension-detecting `create` remains fallible.
