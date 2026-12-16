@@ -1,6 +1,6 @@
 [package]
 name = "spatie-simple-excel"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2024"
 rust-version = "1.89"
 authors = ["Freek Van der Herten <freek@spatie.be>"]
@@ -24,7 +24,7 @@ csv = "1.4.0"
 encoding_rs = "0.8.44"
 encoding_rs_io = "0.1.8"
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }
-rust_xlsxwriter = { version = "0.105.0", features = ["chrono", "constant_memory"] }
+rust_xlsxwriter = { version = "0.106.0", features = ["chrono", "constant_memory"] }
 spreadsheet-ods = { package = "spatie-spreadsheet-ods", version = "1.0.2", path = "crates/spatie-spreadsheet-ods", default-features = false }
 ssfmt = "0.1.2"
 tempfile = "3.27.0"

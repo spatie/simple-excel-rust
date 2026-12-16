@@ -2,6 +2,10 @@
 
 All notable changes to `spatie-simple-excel` will be documented in this file.
 
+## 1.0.4 - 2026-12-16
+
+- Update rust_xlsxwriter to 0.106 for formula, grouping and formatting fixes. Re-exported rust_xlsxwriter types, including `Format` and XLSX errors, now come from 0.106; callers using the native writer should update matching dependencies.
+
 ## 1.0.3 - 2026-12-16
 
 - Update calamine to 0.40 for malformed spreadsheet handling fixes. Re-exported calamine types now come from 0.40; callers using the native reader should update matching dependencies.
