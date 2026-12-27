@@ -2,6 +2,11 @@
 
 All notable changes to `spatie-simple-excel` will be documented in this file.
 
+## 1.0.5 - 2026-12-27
+
+- Refresh locked dependencies and update spatie-spreadsheet-ods to 1.0.3.
+- Add FromStr support to ODS references and validation display settings while retaining TryFrom conversions for existing callers. This fixes Rust 1.101 Clippy checks.
+
 ## 1.0.4 - 2026-12-16
 
 - Update rust_xlsxwriter to 0.106 for formula, grouping and formatting fixes. Re-exported rust_xlsxwriter types, including `Format` and XLSX errors, now come from 0.106; callers using the native writer should update matching dependencies.

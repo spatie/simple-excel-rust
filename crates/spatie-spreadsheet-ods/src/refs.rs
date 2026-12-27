@@ -305,6 +305,14 @@ impl TryFrom<&str> for CellRef {
     }
 }
 
+impl std::str::FromStr for CellRef {
+    type Err = OdsError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
+    }
+}
+
 impl Display for CellRef {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         fmt_cell_ref(f, self)
@@ -640,6 +648,14 @@ impl TryFrom<&str> for CellRange {
     }
 }
 
+impl std::str::FromStr for CellRange {
+    type Err = OdsError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
+    }
+}
+
 impl Display for CellRange {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         fmt_cell_range(f, self)
@@ -810,6 +826,14 @@ impl TryFrom<&str> for ColRange {
     }
 }
 
+impl std::str::FromStr for ColRange {
+    type Err = OdsError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
+    }
+}
+
 impl Display for ColRange {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         fmt_col_range(f, self)
@@ -974,6 +998,14 @@ impl TryFrom<&str> for RowRange {
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
         parse_rowrange(s)
+    }
+}
+
+impl std::str::FromStr for RowRange {
+    type Err = OdsError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 
